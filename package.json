@@ -1,0 +1,72 @@
+{
+	"name": "lua-typescript",
+	"version": "0.0.0-semantically-released",
+	"description": "A Lua interpreter written in TypeScript's type system",
+	"keywords": [
+		"lua",
+		"typescript",
+		"types",
+		"type-level",
+		"interpreter"
+	],
+	"bugs": {
+		"url": "https://github.com/Cherry/lua-typescript/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Cherry/lua-typescript.git"
+	},
+	"license": "MIT",
+	"author": "James Ross <james@jross.me>",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"bench": "node scripts/bench.ts",
+		"build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json",
+		"build:site": "node scripts/build-site.ts",
+		"check-types": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+		"lint": "eslint .",
+		"lint:fix": "eslint . --fix",
+		"prepack": "node --run build",
+		"start": "node scripts/run.ts",
+		"test": "node --run lint && node --run check-types && node --run test:unit",
+		"test:unit": "vitest run"
+	},
+	"engines": {
+		"node": ">=24.10"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"devDependencies": {
+		"@nodecraft/eslint-config": "56.0.0",
+		"@semantic-release/commit-analyzer": "14.0.0",
+		"@semantic-release/release-notes-generator": "15.0.1",
+		"@stylistic/eslint-plugin": "6.1.0",
+		"@types/node": "26.6.12",
+		"eslint": "10.17.0",
+		"eslint-plugin-import-newlines": "2.1.0",
+		"eslint-plugin-import-x": "4.20.4",
+		"eslint-plugin-n": "18.6.0",
+		"eslint-plugin-regexp": "3.3.3",
+		"eslint-plugin-unicorn": "80.0.0",
+		"globals": "17.15.0",
+		"semantic-release": "26.0.3",
+		"tsc-lua": "0.3.1",
+		"tsrs": "7.1.0",
+		"typescript": "6.0.3",
+		"typescript-7": "npm:typescript@7.1.2",
+		"typescript-eslint": "8.76.0",
+		"vitest": "5.1.2",
+		"wasmoon": "1.16.0",
+		"wrangler": "4.176.0"
+	}
+}

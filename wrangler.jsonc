@@ -1,0 +1,16 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "lua-typescript",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	"preview_urls": true,
+	"routes": [{ "pattern": "lua-typescript.jross.dev", "custom_domain": true }],
+	"build": {
+		"command": "node scripts/build-site.ts"
+	},
+	"assets": {
+		"directory": "./site"
+	},
+	// wrangler preview, which Workers Builds runs for each pull request, refuses to start without this
+	"previews": {}
+}
