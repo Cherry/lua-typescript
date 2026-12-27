@@ -1,0 +1,7 @@
+node_modules
+dist
+coverage
+*.log
+
+# programs written by the tests and benchmarks
+.cache
