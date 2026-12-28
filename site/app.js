@@ -7,7 +7,7 @@ const waiting = new Map();
 
 function evaluate(source) {
 	if (!worker) {
-		worker = new Worker('/worker.js');
+		worker = new Worker('/worker.js', { type: 'module' });
 		worker.addEventListener('message', ({ data }) => {
 			waiting.get(data.id)(data);
 			waiting.delete(data.id);
@@ -56,12 +56,14 @@ function fill(board, cells) {
 
 const snake = get('snake');
 let moves = get('moves').textContent;
-let playing = false;
+let over = false;
+
+const PIXELS = { '🟩': 'body', '🟢': 'head', '🍎': 'food', '💥': 'crash' };
 
 function drawSnake(lines) {
 	// an empty cell is two dots, which is as wide as an emoji
-	fill(get('snake-board'), lines.slice(0, 8).flatMap(line => line.replaceAll('··', '.').match(/./gu)).map((text) => {
-		return { text: text === '.' ? '' : text };
+	fill(get('snake-board'), lines.slice(0, 8).flatMap(line => line.replaceAll('··', '.').match(/./gu)).map((cell) => {
+		return { text: '', className: PIXELS[cell] };
 	}));
 	get('snake-score').textContent = lines[8];
 	get('snake-board').setAttribute('aria-label', `The board. ${lines[8]}`);
@@ -74,36 +76,43 @@ const checkSnake = latest((result) => {
 		return;
 	}
 	drawSnake(result.lines);
-	get('snake-stats').textContent = describe(result);
+	over = result.lines[8].startsWith('Game over');
+	get('snake-stats').textContent = `${(result.milliseconds / 1000).toFixed(2)} s`;
 });
 
-function play(move) {
-	if (!playing) {
-		playing = true;
-		moves = '';
-		get('play').textContent = 'New game';
-		get('snake-stats').textContent = 'Loading TypeScript...';
+function play(newMoves) {
+	if (!worker) {
+		get('snake-stats').textContent = 'Loading...';
 	}
-	moves += move;
+	moves = newMoves;
 	get('moves').textContent = moves;
+	const recent = get('moves').parentElement;
+	recent.classList.toggle('long', get('moves').offsetWidth > recent.clientWidth);
 	snake.classList.add('busy');
 	checkSnake(`import type { Snake } from './examples/snake.ts';\nexport type Result = Snake<'${moves}'>;`);
 }
 
-get('play').addEventListener('click', () => {
-	playing = false;
+function steer(move) {
+	if (!over) {
+		play(moves + move);
+	}
+}
+
+get('undo').addEventListener('click', () => play(moves.slice(0, -1)));
+get('new').addEventListener('click', () => {
+	over = false;
 	play('');
-	snake.focus();
+	snake.focus({ preventScroll: true });
 });
 for (const button of document.querySelectorAll('[data-move]')) {
-	button.addEventListener('click', () => play(button.dataset.move));
+	button.addEventListener('click', () => steer(button.dataset.move));
 }
 const keys = { ArrowUp: 'w', ArrowLeft: 'a', ArrowDown: 's', ArrowRight: 'd', w: 'w', a: 'a', s: 's', d: 'd' };
 snake.addEventListener('keydown', (event) => {
 	const move = keys[event.key];
 	if (move && !event.ctrlKey && !event.metaKey && !event.altKey) {
 		event.preventDefault();
-		play(move);
+		steer(move);
 	}
 });
 
@@ -116,7 +125,7 @@ const checkLua = latest((result) => {
 	const text = result.lines.join('\n');
 	output.textContent = text;
 	output.classList.toggle('error', result.lines.at(-1).startsWith('error'));
-	output.classList.toggle('picture', /[█▓░]/.test(text));
+	output.classList.toggle('picture', /\P{ASCII}/u.test(text));
 	get('lua-stats').textContent = describe(result);
 });
 
@@ -132,7 +141,7 @@ get('source').addEventListener('keydown', (event) => {
 	}
 });
 let files;
-for (const button of get('programs').querySelectorAll('button')) {
+for (const button of document.querySelectorAll('[data-program]')) {
 	button.addEventListener('click', async () => {
 		files ??= fetch('/generated/files.json').then(response => response.json());
 		const contents = await files;

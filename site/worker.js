@@ -1,6 +1,6 @@
-/* global ts */
-// The TypeScript compiler, away from the page so that a long program does not freeze it.
-importScripts('/generated/typescript.js');
+// The type checker, away from the page so that a long program does not freeze it.
+// eslint-disable-next-line n/no-missing-import -- build-site.ts puts it there
+import { tsc } from '/generated/tsrs/browser.js';
 
 // the interpreter needs very little of the standard library, and the whole of it takes longer to load than a game
 const LIBRARY = `
@@ -13,76 +13,64 @@ type Record<Keys extends keyof any, T> = { [Key in Keys]: T };
 type Uppercase<S extends string> = intrinsic;
 type Lowercase<S extends string> = intrinsic;
 `;
-const options = {
-	noLib: true,
-	noEmit: true,
-	strict: true,
-	allowImportingTsExtensions: true,
-	module: ts.ModuleKind.ESNext,
-	moduleResolution: ts.ModuleResolutionKind.Bundler,
-	target: ts.ScriptTarget.ESNext,
-};
+// the compiler only writes a type in an error, so this makes one
+const SHOW = `
+declare const value: { result: Result };
+export const show: { result: { not: 'this' } } = value;
+`;
+const ARGUMENTS = [
+	'--noLib',
+	'--noEmit',
+	'--strict',
+	'--allowImportingTsExtensions',
+	'--noErrorTruncation',
+	'--extendedDiagnostics',
+	'--module',
+	'esnext',
+	'--moduleResolution',
+	'bundler',
+	'--target',
+	'esnext',
+	'/lib.d.ts',
+	'/main.ts',
+];
 
 const files = fetch('/generated/files.json').then(response => response.json());
-const parsed = new Map();
 
-function sourceFile(name, text) {
-	const known = parsed.get(name);
-	if (known?.text === text) {
-		return known;
+function linesOf(diagnostics) {
+	for (const { code, text } of diagnostics) {
+		const type = /^Type '\{ result: (?<type>.*); \}' is not assignable to type '\{ result: \{ not: "this"; \}; \}'/s.exec(text)?.groups.type;
+		if (type?.startsWith('"')) {
+			return JSON.parse(type).split('\n');
+		}
+		if (type?.startsWith('{ "01": "')) {
+			return Array.from(type.matchAll(/\d+"?: (?<line>"(?:[^"\\]|\\.)*")/g), ({ groups }) => JSON.parse(groups.line));
+		}
+		if (type) {
+			return [type];
+		}
+		if (code === 2589) {
+			return [`error TS${code}: ${text}`];
+		}
 	}
-	const file = ts.createSourceFile(name, text, options.target);
-	parsed.set(name, file);
-	return file;
+	return ['error: no result'];
 }
 
-/** The lines of a string, or of a `Screen`. */
-function linesOf(checker, type, node) {
-	if (type.isStringLiteral()) {
-		return type.value.split('\n');
-	}
-	const lines = checker.getPropertiesOfType(type).map(property => checker.getTypeOfSymbolAtLocation(property, node));
-	if (lines.length > 0 && lines.every(line => line.isStringLiteral())) {
-		return lines.map(line => line.value);
-	}
-	const written = checker.typeToTypeNode(type, node, ts.NodeBuilderFlags.NoTruncation);
-	return ts.createPrinter().printNode(ts.EmitHint.Unspecified, written, node).split('\n');
-}
-
-function evaluate(source, all) {
-	const contents = { ...all, '/lib.d.ts': LIBRARY, '/main.ts': source };
-	const start = performance.now();
-	const program = ts.createProgram(['/lib.d.ts', '/main.ts'], options, {
-		getSourceFile: name => (name in contents ? sourceFile(name, contents[name]) : undefined),
-		fileExists: name => name in contents,
-		readFile: name => contents[name],
-		directoryExists: () => true,
-		getDirectories: () => [],
-		getDefaultLibFileName: () => '/lib.d.ts',
-		getCurrentDirectory: () => '/',
-		getCanonicalFileName: name => name,
-		useCaseSensitiveFileNames: () => true,
-		getNewLine: () => '\n',
-		writeFile() {},
-	});
-	const main = program.getSourceFile('/main.ts');
-	const result = main.statements.find(statement => ts.isTypeAliasDeclaration(statement));
-	const checker = program.getTypeChecker();
-	const type = checker.getTypeAtLocation(result.name);
-	const lines = linesOf(checker, type, main);
-	// what the checker makes of a type that it gave up on
-	const tooDeep = (type.flags & ts.TypeFlags.Any) !== 0;
+async function evaluate(source) {
+	const contents = { ...(await files), '/lib.d.ts': LIBRARY, '/main.ts': source + SHOW };
+	const { stdout, diagnostics } = await tsc(ARGUMENTS, { files: contents, diagnostics: 'json' });
+	const read = name => Number(new RegExp(String.raw`^${name}:\s+(?<value>[\d.]+)`, 'm').exec(stdout)?.groups.value);
 	return {
-		lines: tooDeep ? ['error TS2589: Type instantiation is excessively deep and possibly infinite.'] : lines,
-		milliseconds: Math.round(performance.now() - start),
-		instantiations: program.getInstantiationCount(),
+		lines: linesOf(diagnostics),
+		milliseconds: read('Total time') * 1000,
+		instantiations: read('Instantiations'),
 	};
 }
 
 addEventListener('message', async ({ data: { id, source } }) => {
 	try {
-		postMessage({ id, ...evaluate(source, await files) });
+		postMessage({ id, ...(await evaluate(source)) });
 	} catch (error) {
-		postMessage({ id, lines: [String(error)], milliseconds: 0, instantiations: 0 });
+		postMessage({ id, lines: [`error: ${error.message}`], milliseconds: 0, instantiations: 0 });
 	}
 });

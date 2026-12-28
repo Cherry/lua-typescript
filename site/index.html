@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lua-typescript: a Lua interpreter made of types</title>
-<meta name="description" content="A Lua interpreter written in TypeScript's type system. Play snake, chess and more inside the type checker.">
-<meta name="theme-color" content="#2f74c0">
-<meta property="og:title" content="lua-typescript: a Lua interpreter made of types">
-<meta property="og:description" content="A Lua interpreter written in TypeScript's type system. Play snake, chess and more inside the type checker.">
+<title>lua-typescript: your type checker runs Lua</title>
+<meta name="description" content="A Lua 5.5 interpreter written in TypeScript's type system. Play snake and chess, or run your own Lua, inside the type checker.">
+<meta name="theme-color" content="#ff9d2e">
+<meta property="og:title" content="lua-typescript: your type checker runs Lua">
+<meta property="og:description" content="A Lua 5.5 interpreter written in TypeScript's type system. Play snake and chess, or run your own Lua, inside the type checker.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://lua-typescript.jross.dev/">
 <meta property="og:image" content="https://lua-typescript.jross.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="This snake is a type. A line of TypeScript with a string of moves, and a game of snake in the tooltip below it.">
+<meta property="og:image:alt" content="Your type checker runs Lua. A cartridge with the Lua logo and the source of snake is plugged into a handheld console, which plays it.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://lua-typescript.jross.dev/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Recursive:wght,CASL,MONO@400..900,0..1,0..1&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&family=VT323&display=swap">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 </head>
@@ -28,62 +28,130 @@
 	<nav class="wrap bar" aria-label="Main">
 		<span class="brand">lua-typescript</span>
 		<div class="links">
-			<a href="#lua">Try Lua</a>
 			<a href="#chess">Chess</a>
+			<a href="#lua">Try Lua</a>
 			<a href="#meta">Full meta</a>
 			<a href="https://github.com/Cherry/lua-typescript">GitHub</a>
 		</div>
 	</nav>
-	<div class="wrap hero">
+	<div class="wrap">
 		<div class="pitch">
-			<h1>This snake is a type</h1>
-			<p>lua-typescript is a Lua interpreter written in TypeScript's type system. Snake is a Lua program, the type checker runs it, and nothing is left of it at runtime.</p>
+			<div class="intro">
+				<h1>Your type checker runs Lua</h1>
+				<p>lua-typescript is a Lua 5.5 interpreter written in TypeScript's type system. Plug in a Lua program, and the type checker runs it. Nothing is left at runtime.</p>
+			</div>
+			<figure class="plugged">
+				<figcaption>snake.lua</figcaption>
+				<img src="/lua.svg" width="132" height="132" alt="Lua">
+				<pre><b>if</b> outside <b>or</b> covers(to) <b>then</b>
+	over = <b>true</b>
+<b>else</b>
+	table.insert(snake, to)
+	<b>if</b> to == food[eaten + 1] <b>then</b>
+		eaten = eaten + 1
+	<b>else</b>
+		table.remove(snake, 1)
+	<b>end</b>
+<b>end</b></pre>
+			</figure>
 		</div>
-		<div class="game" id="snake" tabindex="0" role="group" aria-label="Snake. Steer with the arrow keys.">
-			<p class="line"><span class="keyword">type</span> Game = Snake&lt;<span class="string">'<span id="moves">dsaawwdddd</span><span class="caret"></span>'</span>&gt;;</p>
-			<div class="hover">
-				<div class="board" id="snake-board" role="img" aria-label="The board"></div>
-				<div class="side">
-					<p class="score" id="snake-score" aria-live="polite">Score: 1</p>
-					<div class="pad">
-						<button type="button" data-move="w" aria-label="Up">w</button>
-						<button type="button" data-move="a" aria-label="Left">a</button>
-						<button type="button" data-move="s" aria-label="Down">s</button>
-						<button type="button" data-move="d" aria-label="Right">d</button>
-					</div>
-					<button type="button" class="go" id="play">Play</button>
-					<p class="stats" id="snake-stats">Loads TypeScript 6 into this page, 1.6 MB.</p>
+		<div class="console" id="snake" tabindex="0" role="group" aria-label="Snake. Steer with the arrow keys.">
+			<div class="bezel">
+				<div class="screen">
+					<p class="line"><span>Snake&lt;'</span><span class="recent"><span id="moves">dsaawwdddd</span></span><span>'&gt;</span></p>
+					<div class="board" id="snake-board" role="img" aria-label="The board"></div>
+					<p class="readout"><span id="snake-score" aria-live="polite">Score: 1</span><span id="snake-stats">TypeScript 7</span></p>
 				</div>
 			</div>
+			<div class="pad">
+				<button type="button" data-move="w" aria-label="Up">w</button>
+				<button type="button" data-move="a" aria-label="Left">a</button>
+				<button type="button" data-move="s" aria-label="Down">s</button>
+				<button type="button" data-move="d" aria-label="Right">d</button>
+			</div>
+			<div class="actions">
+				<button type="button" id="undo"><span></span>Undo</button>
+				<button type="button" id="new"><span></span>New</button>
+			</div>
 		</div>
+		<p class="note">Every key adds a letter, which makes a new type, so the compiler plays the whole game again. The first one loads <a href="https://github.com/oxc-project/tsrs">tsrs</a>, the compiler in Rust, about 2.5 MB.</p>
 	</div>
 </header>
 
 <main>
-	<section class="wrap split">
-		<div>
-			<h2>Every key is a new type</h2>
-			<p>A move adds a letter to the string. That makes a different type, so the compiler plays the whole game again from the start. This is how it looks in an editor, at twice the speed.</p>
+	<section class="shelf">
+		<div class="wrap">
+			<h2>Every cartridge is a Lua program</h2>
+			<div class="cartridges">
+				<a href="#snake" class="grass"><span><strong>Snake</strong> Every key is a new type</span></a>
+				<a href="#chess" class="blue"><span><strong>Chess</strong> All of the rules</span></a>
+				<a href="#sql" class="orange"><span><strong>Rows</strong> SQL that knows its types</span></a>
+				<a href="#lua" class="red" data-program="maze"><span><strong>Maze</strong> Three dimensions, no pixels</span></a>
+				<a href="#lua" class="cream" data-program="life"><span><strong>Life</strong> A glider in the compiler</span></a>
+				<a href="#lua" class="white"><span><strong>Blank</strong> Write your own Lua</span></a>
+			</div>
 		</div>
-		<video controls muted playsinline preload="none" poster="/video.jpg" width="1280" height="720">
-			<source src="/video.mp4" type="video/mp4">
-			A recording of snake, chess and SQL queries in an editor, where the results show up in the tooltips of types.
-		</video>
 	</section>
 
-	<section id="lua" class="wrap">
-		<h2>Write some Lua</h2>
-		<p>Closures, metatables, varargs, <code>pcall</code> and proper tail calls all work. Floats do not, and neither do Lua patterns.</p>
-		<div class="chips" id="programs">
-			<button type="button" data-program="fizzbuzz">FizzBuzz</button>
-			<button type="button" data-program="queens">Eight queens</button>
-			<button type="button" data-program="maze">3D maze</button>
-			<button type="button" data-program="brainfuck">Brainfuck</button>
-			<button type="button" data-program="life">Game of Life</button>
+	<section id="chess" class="blue">
+		<div class="wrap split">
+			<div>
+				<h2>An illegal chess move is a type error</h2>
+				<p>The cartridge knows all of the rules: pins, castling, en passant, promotion and mate. Add a move to the game, or break it.</p>
+				<label class="field"><span>Chess&lt;</span>
+					<textarea id="game" rows="4" spellcheck="false" autocapitalize="off">e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#</textarea>
+				</label>
+				<div class="chips">
+					<button type="button" class="go" id="check">Check the game</button>
+					<button type="button" id="opera">The Opera Game, 1858</button>
+					<button type="button" id="illegal">Something illegal</button>
+				</div>
+			</div>
+			<div class="bezel">
+				<div class="screen">
+					<p class="status" id="chess-status" aria-live="polite">Checkmate, White wins</p>
+					<div class="squares" id="chess-board" role="img" aria-label="The chess board"></div>
+					<p class="stats" id="chess-stats"></p>
+				</div>
+			</div>
 		</div>
-		<div class="editor">
-			<label class="pane"><span>program.lua</span>
-				<textarea id="source" spellcheck="false" autocapitalize="off" rows="14">local function counter()
+	</section>
+
+	<section id="sql" class="orange">
+		<div class="wrap split">
+			<div class="bezel">
+				<div class="screen terminal">
+					<label for="query">database.query</label>
+					<textarea id="query" rows="3" spellcheck="false" autocapitalize="off">select titel from posts</textarea>
+					<pre id="rows" tabindex="0" aria-live="polite">there is no column titel</pre>
+				</div>
+			</div>
+			<div>
+				<h2>The educational cartridge</h2>
+				<p>Every console needs one that parents approve of. This is a SQL parser: it reads your schema and your query, and TypeScript gets the type of the rows. A left join makes columns nullable, and a typo gets an explanation.</p>
+				<div class="chips" id="queries">
+					<button type="button" data-query="select titel from posts">Typo</button>
+					<button type="button" data-query="select users.name, title from users left join posts on posts.author = users.id">Left join</button>
+					<button type="button" data-query="select count(*) as total from posts where published = ?">Count</button>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section id="lua" class="cream">
+		<div class="wrap">
+			<h2>The blank cartridge</h2>
+			<p>Write some Lua. Closures, metatables, varargs, <code>pcall</code> and proper tail calls all work. Floats do not, and neither do Lua patterns.</p>
+			<div class="chips">
+				<button type="button" data-program="fizzbuzz">FizzBuzz</button>
+				<button type="button" data-program="queens">Eight queens</button>
+				<button type="button" data-program="maze">3D maze</button>
+				<button type="button" data-program="brainfuck">Brainfuck</button>
+				<button type="button" data-program="life">Game of Life</button>
+			</div>
+			<div class="workbench">
+				<label class="label"><span>program.lua</span>
+					<textarea id="source" spellcheck="false" autocapitalize="off" rows="14">local function counter()
 	local n = 0
 	return function()
 		n = n + 1
@@ -96,98 +164,73 @@ for i = 1, 3 do
 	print("closure call " .. next())
 end
 print(pcall(error, "even errors work", 0))</textarea>
-			</label>
-			<div class="pane"><span>type Output</span>
-				<pre id="output" tabindex="0" aria-live="polite">closure call 1
+				</label>
+				<div class="bezel">
+					<div class="screen">
+						<pre id="output" tabindex="0" aria-label="What the program prints" aria-live="polite">closure call 1
 closure call 2
 closure call 3
 false	even errors work</pre>
-			</div>
-		</div>
-		<p class="run"><button type="button" class="go" id="run">Run in the type checker</button> <span class="stats" id="lua-stats"></span></p>
-	</section>
-
-	<section id="chess" class="dark">
-		<div class="wrap split">
-			<div>
-				<h2>An illegal chess move is a type error</h2>
-				<p>The program knows all of the rules: pins, castling, en passant, promotion and mate. Add a move to the game, or break it.</p>
-				<label class="field"><span>type Game = Chess&lt;</span>
-					<textarea id="game" rows="4" spellcheck="false" autocapitalize="off">e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#</textarea>
-				</label>
-				<div class="chips">
-					<button type="button" class="go" id="check">Check the game</button>
-					<button type="button" id="opera">The Opera Game, 1858</button>
-					<button type="button" id="illegal">Something illegal</button>
-				</div>
-				<p class="stats" id="chess-stats"></p>
-			</div>
-			<div class="hover">
-				<p class="score" id="chess-status" aria-live="polite">Checkmate, White wins</p>
-				<div class="squares" id="chess-board" role="img" aria-label="The chess board"></div>
-			</div>
-		</div>
-	</section>
-
-	<section id="sql" class="wrap split">
-		<div>
-			<h2>It could almost be useful</h2>
-			<p>A SQL parser in Lua reads your schema and your query, and TypeScript gets the type of the rows. A left join makes columns nullable, and a typo gets an explanation.</p>
-			<div class="chips" id="queries">
-				<button type="button" data-query="select users.name, title from users left join posts on posts.author = users.id">Left join</button>
-				<button type="button" data-query="select titel from posts">Typo</button>
-				<button type="button" data-query="select count(*) as total from posts where published = ?">Count</button>
-			</div>
-		</div>
-		<div class="editor stacked">
-			<label class="pane"><span>database.query</span>
-				<textarea id="query" rows="3" spellcheck="false" autocapitalize="off">select titel from posts</textarea>
-			</label>
-			<div class="pane"><span>type of the rows</span>
-				<pre id="rows" tabindex="0" aria-live="polite">"there is no column titel"</pre>
-			</div>
-		</div>
-	</section>
-
-	<section id="meta">
-		<div class="wrap">
-			<h2>Full meta</h2>
-			<p>There is <a href="https://tsc-lua.jross.dev">a TypeScript compiler that runs in Lua</a>. So there is no reason to stop.</p>
-			<div class="tower">
-				<div class="ts lua"><p><strong>LuaJIT</strong> runs a Lua program</p>
-					<div class="ts"><p><strong>tsc-lua</strong>, the TypeScript 7 compiler in Lua, which checks types</p>
-						<div class="lua"><p><strong>lua-typescript</strong>, a Lua interpreter in types, which runs a Lua program</p>
-							<div class="ts"><p><strong>brainfuck.lua</strong>, an interpreter in Lua, which runs</p>
-								<div class="bf"><code>++++++++[&gt;+++++++++&lt;-]&gt;.&lt;+++++[&gt;++++++&lt;-]&gt;-.+++++++..+++.&gt;+++[&gt;+++++++++++&lt;-]&gt;.</code></div>
-							</div>
-						</div>
+						<p class="stats" id="lua-stats"></p>
 					</div>
 				</div>
 			</div>
-			<p class="answer"><strong>Hello!</strong> It takes about 1.5 seconds and 386,633 type instantiations.</p>
+			<button type="button" class="go" id="run">Run in the type checker</button>
 		</div>
 	</section>
 
-	<section class="wrap split">
-		<div>
-			<h2>Not that slow, really</h2>
-			<p>Seconds to check the Opera Game, 17 moves with a mate at the end. That is three million type instantiations.</p>
+	<section class="ink">
+		<div class="wrap split">
+			<div>
+				<h2>It also plugs into your editor</h2>
+				<p>Point at the type, and the game is in the tooltip. The recording is at twice the speed.</p>
+			</div>
+			<video controls muted playsinline preload="none" poster="/video.jpg" width="1280" height="720">
+				<source src="/video.mp4" type="video/mp4">
+				A recording of snake, chess and SQL queries in an editor, where the results show up in the tooltips of types.
+			</video>
 		</div>
-		<dl class="bars">
-			<div><dt>tsrs</dt><dd style="--share: 0.061">0.7 s</dd></div>
-			<div><dt>tsc 7</dt><dd style="--share: 0.123">1.4 s</dd></div>
-			<div><dt>tsc 6</dt><dd style="--share: 0.504">5.6 s</dd></div>
-			<div class="moon"><dt>tsc-lua</dt><dd style="--share: 1.000">11.1 s</dd></div>
-		</dl>
+	</section>
+
+	<section id="meta" class="red">
+		<div class="wrap">
+			<h2>An adapter for the adapter</h2>
+			<p>There is <a href="https://tsc-lua.jross.dev">a TypeScript compiler that runs in Lua</a>, so the console fits in a console, which fits in a console.</p>
+			<ol class="stack">
+				<li>LuaJIT</li>
+				<li>tsc-lua, the TypeScript 7 compiler in Lua</li>
+				<li>lua-typescript, a Lua interpreter in types</li>
+				<li>brainfuck.lua, an interpreter in Lua</li>
+				<li>Hello!</li>
+			</ol>
+			<p>It prints Hello! after about 1.5 seconds and 389,030 type instantiations.</p>
+		</div>
+	</section>
+
+	<section class="cream">
+		<div class="wrap split">
+			<div>
+				<h2>Loading times</h2>
+				<p>Seconds to check the Opera Game: 17 moves, a mate and three million type instantiations.</p>
+			</div>
+			<dl class="bars">
+				<div><dt>tsrs</dt><dd style="--share: 6.4%">0.8 s</dd></div>
+				<div><dt>tsc 7</dt><dd style="--share: 12.6%">1.5 s</dd></div>
+				<div><dt>tsc 6</dt><dd style="--share: 52.3%">6.3 s</dd></div>
+				<div class="slowest"><dt>tsc-lua</dt><dd style="--share: 100%">12.0 s</dd></div>
+			</dl>
+		</div>
 	</section>
 </main>
 
-<footer class="wrap bar">
-	<p>A for-fun project, written mostly by AI coding agents with a human directing and checking the work. Please do not use it in <span class="squiggle">production</span>.</p>
-	<div class="links">
-		<a href="https://github.com/Cherry/lua-typescript">GitHub</a>
-		<a href="https://www.npmjs.com/package/lua-typescript">npm</a>
-		<a href="https://github.com/Cherry/lua-typescript/blob/main/LICENSE">MIT license</a>
+<footer>
+	<div class="wrap bar">
+		<p><strong>Health and safety:</strong> please do not use this in <span class="squiggle">production</span>. A for-fun project, written mostly by AI coding agents with a human directing and checking the work. The <a href="https://www.lua.org">Lua</a> logo is by Alexandre Nakonechnyj.</p>
+		<div class="links">
+			<a href="https://github.com/Cherry/lua-typescript">GitHub</a>
+			<a href="https://www.npmjs.com/package/lua-typescript">npm</a>
+			<a href="https://github.com/Cherry/lua-typescript/blob/main/LICENSE">MIT license</a>
+		</div>
 	</div>
 </footer>
 </body>

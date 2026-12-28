@@ -15,11 +15,15 @@ const generated = path.join(root, 'site/generated');
 const files: Record<string, string> = {};
 for (const directory of ['src', 'examples']) {
 	for (const name of readdirSync(path.join(root, directory))) {
-		files[`/${directory}/${name}`] = readFileSync(path.join(root, directory, name), 'utf8').replaceAll('\r\n', '\n');
+		const text = readFileSync(path.join(root, directory, name), 'utf8').replaceAll('\r\n', '\n');
+		// checking an example would also run the game that it comes with
+		files[`/${directory}/${name}`] = name.endsWith('.ts') ? `// @ts-nocheck\n${text}` : text;
 	}
 }
 
 rmSync(generated, { recursive: true, force: true });
-mkdirSync(generated, { recursive: true });
-copyFileSync(path.join(root, 'node_modules/typescript/lib/typescript.js'), path.join(generated, 'typescript.js'));
+mkdirSync(path.join(generated, 'tsrs'), { recursive: true });
+for (const name of ['browser.js', 'core.js', 'tsrs.wasm', 'LICENSE', 'NOTICE.txt']) {
+	copyFileSync(path.join(root, 'node_modules/@tsrs/wasm', name), path.join(generated, 'tsrs', name));
+}
 writeFileSync(path.join(generated, 'files.json'), JSON.stringify(files));
