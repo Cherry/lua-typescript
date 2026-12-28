@@ -20,6 +20,7 @@
  *
  * What an expression gives is `[value, tokens, code, state]`. Errors are a tuple of 3, and pass through.
  */
+import type { Less, NotANumber } from './evaluate.ts';
 import type { Empty, Fuel, SmallTank } from './fuel.ts';
 import type { Increment, ToText } from './integers.ts';
 import type {
@@ -205,7 +206,7 @@ type Suffixes<T, Scope extends string, Stack, Code, St extends State, Value> =
 							? Suffixes<After, Scope, Stack, Append<Code, Inner>, St2, [Kind, Name, Values]>
 							: Inner extends []
 								? Suffixes<After, Scope, Stack, ['call', `‹%${St2[1]}›`, Value, Values, T, Code], Counted<St2>, `‹%${St2[1]}›`>
-								: KeepCallee<Value, Scope, Code, St2, T> extends [infer Callee, infer Code2, infer St3 extends State]
+								: KeepReference<Value, Scope, Code, St2, T> extends [infer Callee, infer Code2, infer St3 extends State]
 									? Append<Code2, Inner> extends infer Code3 ? Suffixes<After, Scope, Stack, ['call', `‹%${St3[1]}›`, Callee, Values, T, Code3], Counted<St3>, `‹%${St3[1]}›`> : never
 									: never
 						: Arguments<T, Scope, St, []>
@@ -275,8 +276,8 @@ type Keep<Value, Scope, Code, St extends State, T> =
 type Kept<Value, Code, St extends State, T> =
 	Counted<St> extends infer After ? [`‹%${St[1]}›`, ['let', `‹%${St[1]}›`, Value, 0, T, Code], After] : never;
 
-/** What is called is nearly always a variable with one value. `Link` knows for sure, so it decides whether to keep it. */
-type KeepCallee<Value, Scope, Code, St extends State, T> =
+/** Defer copying a callee or table operand until `Link` knows which variables can change. */
+type KeepReference<Value, Scope, Code, St extends State, T> =
 	IsStable<Value, Scope> extends true ? [Value, Code, St]
 		: Value extends string
 			? Counted<St> extends infer After ? [['kept', `‹%${St[1]}›`, Value], ['keep', `‹%${St[1]}›`, Value, 0, T, Code], After] : never
@@ -528,6 +529,10 @@ type TailCall<Code, Variable> =
 			? TailCall<Inner, Variable> extends infer Changed ? Changed extends [] ? [] : ['block', Changed, 0, 0, 0, Before] : never
 			: [];
 
+/** Constant numeric bounds can be checked once and stored as the initial loop cell. */
+type FixedRange<From, To> =
+	Extract<From | To, Dynamic | NotANumber> extends never ? Less<To, From> extends 'false' ? true : false : false;
+
 type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
 	AssignedName<T> extends [infer Name extends string, infer Rest]
 		? List<Rest, Scope, St> extends [infer Range, `do¦${infer Body}`, infer Inner, infer St2 extends State]
@@ -536,7 +541,10 @@ type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel>
 				? [`‹${Name}#${St2[1]}›`, Append<Code, Inner>] extends [infer Variable extends string, infer Code2]
 					? OpenLoop<
 						Body,
-						[By extends '1' ? 'for' : 'for by', Variable, [From, To, By], `x${St2[1]}`, T, Code2],
+						By extends '1' ? FixedRange<From, To> extends true
+							? ['range', `${Variable}${From & string}¦${To & string}¦`, 0, 0, T, Code2]
+							: ['for', Variable, [From, To, By], `x${St2[1]}`, T, Code2]
+							: ['for by', Variable, [From, To, By], `x${St2[1]}`, T, Code2],
 						`!‹${Name}›=${Variable}¦${Scope}`,
 						Scope,
 						['for', By extends '1' ? 'next' : 'next by', Variable, Stack],
@@ -750,12 +758,29 @@ type AssignAll<Targets, Values, Scope extends string, Code, Inner, St extends St
 type IndexCode<Table, Key, Value, Code, T> =
 	Key extends ['+', ['#', Table, 0], '1'] ? ['append', Table, Value, 0, T, Code] : ['index', Table, Key, Value, T, Code];
 
-/** Works out every table, key and value before storing any of them, so that `a, b = b, a` swaps. */
-type AssignSeveral<Targets, Values, Scope extends string, Code, St extends State, T, Pending = []> =
+/**
+ * When all targets are table entries, no store overwrites a local directly. Lua uses the current
+ * function's locals as the table and key, even if __newindex changes them. Outer variables may
+ * need copies. The right-hand value is always evaluated before the first store.
+ */
+type KeepEntry<Table, Key, Value, Scope, Code, St extends State, T> =
+	KeepReference<Table, Scope, Code, St, T> extends [infer Table2, infer Code2, infer St2 extends State]
+		? KeepReference<Key, Scope, Code2, St2, T> extends [infer Key2, infer Code3, infer St3 extends State]
+			? KeepAll<[Value], Scope, Code3, St3, T, [Table2, Key2]>
+			: never
+		: never;
+
+/** Saves the operands before storing from right to left, so that `a, b = b, a` swaps. */
+type AssignSeveral<Targets, Values, Scope extends string, Code, St extends State, T, Pending = [], TablesOnly = Targets extends ['.', unknown, unknown][] ? true : false> =
 	Targets extends [infer Target, ...infer Rest]
 		? TakeValue<Values> extends [infer Value, infer Others]
-			? KeepAll<Target extends ['.', infer Table, infer Key] ? [Table, Key, Value] : [Value], Scope, Code, St, T> extends [infer Kept, infer Code2, infer St2 extends State]
-				? AssignSeveral<Rest, Others, Scope, Code2, St2, T, [Pending, Target, Kept]>
+			// The last value is stored first. Assign it directly when the target is a variable.
+			? (Targets extends [string] ? [[Value], Code, St]
+				: Target extends ['.', infer Table, infer Key]
+					? TablesOnly extends true ? KeepEntry<Table, Key, Value, Scope, Code, St, T> : KeepAll<[Table, Key, Value], Scope, Code, St, T>
+					: KeepAll<[Value], Scope, Code, St, T>
+			) extends [infer Kept, infer Code2, infer St2 extends State]
+				? AssignSeveral<Rest, Others, Scope, Code2, St2, T, [Pending, Target, Kept], TablesOnly>
 				: never
 			: never
 		: StoreAll<Pending, Scope, Code, St, T>;
@@ -885,19 +910,25 @@ type FindLabel<Name, Stack, Labels, T> =
 			: ['let', '‹%›', `!no visible label '${Name & string}' for goto`, 0, 0, T]
 		: never;
 
+/** Table stores cannot change unboxed locals, even through __newindex. */
+type Resolve<Value, Boxes> = Value extends ['kept', infer Copy, infer Variable] ? Variable extends Boxes ? Copy : Variable : Value;
+
 /** Turns the list around, so that an instruction is `[operator, key, a, next, b, position]`. */
 type Link<Code, Next, Boxes> =
 	Code extends [infer Operator, infer Key, infer A, infer B, infer Position, infer Before]
-		? Key extends Boxes ? Link<Before, LinkBoxed<Operator, Key & string, A, Next, B, Position>, Boxes>
+		? Operator extends 'index'
+			? [Resolve<Key, Boxes>, Optimize<Resolve<A, Boxes>, Boxes>, Optimize<B, Boxes>] extends [infer Table, infer FastA, infer FastB]
+				? Link<Before, [Operator, Table, FastA, Next, FastB, Position], Boxes>
+				: never
+			: Key extends Boxes ? Link<Before, LinkBoxed<Operator, Key & string, A, Next, B, Position>, Boxes>
 			: Operator extends 'block' ? Link<Key, Next, Boxes> extends infer Linked ? Link<Before, Linked, Boxes> : never
 			: Operator extends 'and' | 'or'
 				? Link<B, Next | 0, Boxes> extends infer Linked ? Link<Before, [Operator, Key, A, Next, Linked, Position], Boxes> : never
 				: Operator extends 'box'
 					? BoxedOnly<Key, Boxes> extends infer Boxed ? Link<Before, Boxed extends [] ? Next : ['box', '', Boxed, Next, 0, 0], Boxes> : never
 					: Operator extends 'keep' ? Link<Before, A extends Boxes ? ['let', Key, A, Next, B, Position] : Next, Boxes>
-					: A extends ['kept', infer Kept, infer Variable] ? Link<Before, [Operator, Key, Variable extends Boxes ? Kept : Variable, Next, B, Position], Boxes>
+					: A extends ['kept', unknown, unknown] ? Link<Before, [Operator, Key, Resolve<A, Boxes>, Next, B, Position], Boxes>
 					: Operator extends 'let' | 'set' | 'if' | 'return' | 'loop' ? Optimize<A, Boxes> extends infer Fast ? Link<Before, [Operator, Key, Fast, Next, B, Position], Boxes> : never
-					: Operator extends 'index' ? [Optimize<A, Boxes>, Optimize<B, Boxes>] extends [infer FastA, infer FastB] ? Link<Before, [Operator, Key, FastA, Next, FastB, Position], Boxes> : never
 					: Link<Before, [Operator, Key, A, Next, B, Position], Boxes>
 		: Next;
 

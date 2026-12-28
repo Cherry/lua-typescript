@@ -14,6 +14,7 @@ type Expect<_ extends true> = never;
 
 export type Values = [
 	Expect<Same<Eval<'return 42'>, 42>>,
+	Expect<Same<Eval<'local n = tonumber(("9"):rep(220)) return n // 37 * 37 + n % 37 == n'>, true>>,
 	Expect<Same<Eval<'return -7'>, -7>>,
 	Expect<Same<Eval<'return 1000000000000 * 1000000000000'>, 1_000_000_000_000_000_000_000_000n>>,
 	Expect<Same<Eval<'return "text"'>, 'text'>>,

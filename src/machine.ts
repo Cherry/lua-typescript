@@ -28,7 +28,7 @@ import type {
 	SetKeys,
 } from './heap.ts';
 import type {
-	AddLong,
+	Add,
 	AddOne,
 	Compare,
 	Increment,
@@ -106,7 +106,7 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 			: Code[0] extends 'next' | 'increment' | 'index' | 'append' | 'global' | 'set box'
 				? Code[0] extends 'next'
 					? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer Outer}`
-						? Count extends Limit ? Step<Code[3], Outer, Heap, Calls, W, F['n']>
+						? Count extends Limit ? Step<W[0][Code[3]], Outer, Heap, Calls, W, F['n']>
 							: AddOne<Count> extends infer Counted extends string
 								? Step<W[0][Code[2]], `${Code[1]}${Counted}¦${Limit}¦${Outer}`, Heap, Calls, W, F['n']>
 								: never
@@ -151,33 +151,41 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 							? Step<After, Into extends '' ? Outer : Deliver<Into, [], Outer>, Heap, Rest, W, F['n']>
 							: Return<[], Heap, Calls, W, F['n']['n']>
 						: Code[0] extends 'mark' ? Step<Code[3], `${Code[1]}¦${Variables}`, Heap, Calls, W, F['n']>
+						: Code[0] extends 'range' ? Step<W[0][Code[3]], `${Code[1]}${Variables}`, Heap, Calls, W, F['n']>
 						: Code[0] extends 'for'
 							? Evaluate<Code[2][0], Variables, Heap> extends infer From extends string
 								? Evaluate<Code[2][1], Variables, Heap> extends infer To extends string
 									? IsAfter<From, To> extends infer Skipped
 										? Skipped extends 'nil' ? Failed<StartFor<[From, To, '1'], Code, Variables, Heap>, Code, Variables, Heap, Calls, W>
-											: Skipped extends 'true' ? Step<Code[4], Variables, Heap, Calls, W, F['n']>
-											: Step<Code[3], `${Code[1]}${From}¦${To}¦${Variables}`, Heap, Calls, W, F['n']>
+											: Skipped extends 'true' ? Step<W[0][Code[4]], Variables, Heap, Calls, W, F['n']>
+											: Step<W[0][Code[3]], `${Code[1]}${From}¦${To}¦${Variables}`, Heap, Calls, W, F['n']>
 										: never
 									: never
 								: never
-							: Code extends string ? Step<W[0][Code], Variables, Heap, Calls, W, F['n']>
-							: Code[0] extends 'returns'
-								? EvaluateList<Code[2], Variables, Heap> extends infer Values
-									? FindError<Values> extends '' ? Return<Values, Heap, Calls, W, F['n']['n']>
-										: Failed<FindError<Values>, Code, Variables, Heap, Calls, W>
-									: never
-								: Code[0] extends 'tail call'
-									? [Evaluate<Code[2], Variables, Heap>, ...EvaluateList<Code[4], Variables, Heap>] extends [infer Callee, ...infer Values]
-										? FindError<[Callee, ...Values]> extends '' ? Enter<Callee, Values, Heap, Calls, W, F['n']['n'], Code>
-											: Failed<FindError<[Callee, ...Values]>, Code, Variables, Heap, Calls, W>
+							: Code[0] extends 'next by'
+								? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer By}¦${infer Outer}`
+									? Add<Count, By> extends infer After extends string
+										? IsPast<After, Limit, By> extends true ? Step<W[0][Code[3]], Outer, Heap, Calls, W, F['n']>
+											: Step<W[0][Code[2]], `${Code[1]}${After}¦${Limit}¦${By}¦${Outer}`, Heap, Calls, W, F['n']>
 										: never
-									: Code[0] extends 'each' ? Each<Code, Variables, Heap, Calls, W, F['n']['n']>
-									: Rare<Code, Variables, Heap> extends infer Result
-										? Result extends ['ok', infer After extends Instruction, infer Changed extends string, infer Heap2 extends string]
-											? Step<After, Changed, Heap2, Calls, W, F['n']>
-											: Failed<Result, Code, Variables, Heap, Calls, W>
-										: never;
+									: never
+								: Code extends string ? Step<W[0][Code], Variables, Heap, Calls, W, F['n']>
+								: Code[0] extends 'returns'
+									? EvaluateList<Code[2], Variables, Heap> extends infer Values
+										? FindError<Values> extends '' ? Return<Values, Heap, Calls, W, F['n']['n']>
+											: Failed<FindError<Values>, Code, Variables, Heap, Calls, W>
+										: never
+									: Code[0] extends 'tail call'
+										? [Evaluate<Code[2], Variables, Heap>, ...EvaluateList<Code[4], Variables, Heap>] extends [infer Callee, ...infer Values]
+											? FindError<[Callee, ...Values]> extends '' ? Enter<Callee, Values, Heap, Calls, W, F['n']['n'], Code>
+												: Failed<FindError<[Callee, ...Values]>, Code, Variables, Heap, Calls, W>
+											: never
+										: Code[0] extends 'each' ? Each<Code, Variables, Heap, Calls, W, F['n']['n']>
+										: Rare<Code, Variables, Heap> extends infer Result
+											? Result extends ['ok', infer After extends Instruction, infer Changed extends string, infer Heap2 extends string]
+												? Step<After, Changed, Heap2, Calls, W, F['n']>
+												: Failed<Result, Code, Variables, Heap, Calls, W>
+											: never;
 
 /** Puts arguments in front of the variables that the function captured, where they are found first. */
 type Bind<Names, Arguments, Variables, Heap, Captured extends string> =
@@ -356,42 +364,36 @@ type Rare<Code, Variables extends string, Heap extends string> =
 					? Ok<Next, `${Key}(${Id}¦${Variables}`, `${Heap2}(${Id}⟩#${A & string}@${Key}(${Id}¦${Variables}⟨`>
 					: never
 				: Operator extends 'for by' ? StartFor<EvaluateList<A, Variables, Heap>, Code, Variables, Heap>
-				: Operator extends 'next by'
-					? Variables extends `${string}${Key}${infer Count}¦${infer Limit}¦${infer By}¦${infer Outer}`
-						? AddLong<Count, By> extends infer After extends string
-							? IsPast<After, Limit, By> extends true ? Ok<Next, Outer, Heap> : Ok<A, `${Key}${After}¦${Limit}¦${By}¦${Outer}`, Heap>
-							: never
+				: Operator extends 'pairs' | 'ipairs'
+					? Evaluate<A, Variables, Heap> extends infer Table extends string
+						? Table extends `!${string}` ? Table
+							: Table extends `{${string}`
+								? Ok<Next, StartEach<B, Operator extends 'pairs' ? 'nil' : '0', `${Key}:${Operator extends 'pairs' ? 'next' : 'ipairs.next'}›${Table}¦`, Variables>, Heap>
+								: `!bad argument #1 to '${Operator}' (table expected, got ${TypeOf<Table>})`
 						: never
-					: Operator extends 'pairs' | 'ipairs'
-						? Evaluate<A, Variables, Heap> extends infer Table extends string
-							? Table extends `!${string}` ? Table
-								: Table extends `{${string}`
-									? Ok<Next, StartEach<B, Operator extends 'pairs' ? 'nil' : '0', `${Key}:${Operator extends 'pairs' ? 'next' : 'ipairs.next'}›${Table}¦`, Variables>, Heap>
-									: `!bad argument #1 to '${Operator}' (table expected, got ${TypeOf<Table>})`
+					: Operator extends 'in'
+						? EvaluateList<A, Variables, Heap> extends infer Values
+							? FindError<Values> extends `!${string}` ? FindError<Values>
+								: Values extends [infer Iterator extends string, infer State extends string, infer First extends string, ...unknown[]]
+									? Ok<Next, StartEach<B, First, `${Key}${Iterator}›${State}¦`, Variables>, Heap>
+									: Values extends [infer Iterator extends string, infer State extends string] ? Ok<Next, StartEach<B, 'nil', `${Key}${Iterator}›${State}¦`, Variables>, Heap>
+									: Ok<Next, StartEach<B, 'nil', `${Key}${FirstOf<Values> & string}›nil¦`, Variables>, Heap>
 							: never
-						: Operator extends 'in'
-							? EvaluateList<A, Variables, Heap> extends infer Values
-								? FindError<Values> extends `!${string}` ? FindError<Values>
-									: Values extends [infer Iterator extends string, infer State extends string, infer First extends string, ...unknown[]]
-										? Ok<Next, StartEach<B, First, `${Key}${Iterator}›${State}¦`, Variables>, Heap>
-										: Values extends [infer Iterator extends string, infer State extends string] ? Ok<Next, StartEach<B, 'nil', `${Key}${Iterator}›${State}¦`, Variables>, Heap>
-										: Ok<Next, StartEach<B, 'nil', `${Key}${FirstOf<Values> & string}›nil¦`, Variables>, Heap>
+						: Operator extends 'bind'
+							? Unpack<Read<Variables, '‹%›'>> extends infer Values
+								? FirstOf<Values> extends 'nil' ? Ok<Next, Variables, Heap> : Ok<B, BindNames<A, Values, Variables>, Heap>
 								: never
-							: Operator extends 'bind'
-								? Unpack<Read<Variables, '‹%›'>> extends infer Values
-									? FirstOf<Values> extends 'nil' ? Ok<Next, Variables, Heap> : Ok<B, BindNames<A, Values, Variables>, Heap>
+							: Operator extends 'box' ? BoxEach<A, Variables, Heap> extends [infer Boxed, infer Heap2] ? Ok<Next, Boxed, Heap2> : never
+							: Operator extends 'undefined' ? Evaluate<A, Variables, Heap> extends 'nil' ? Ok<Next, Variables, Heap> : `!global '${B & string}' already defined`
+							: Operator extends 'patch'
+								? A extends unknown[] ? Ok<Patch<A, B, Read<Variables, '‹*›'>>, Variables, Heap> : never
+								: Evaluate<A, Variables, Heap> extends infer Value extends string
+									? Value extends `!${string}` ? Value
+										: Operator extends 'new box'
+											? Allocate<Heap> extends [infer Id extends string, infer Heap2 extends string] ? Ok<Next, `${Key}&${Id}¦${Variables}`, `${Heap2}&${Id}⟩${Value}⟨`> : never
+											: Operator extends 'merge' ? Ok<Exclude<Next, 0>, `${Key}${Value}¦${Variables}`, Heap>
+											: Ok<(Value extends Falsy ? 'or' : 'and') extends Operator ? B : Next, `${Key}${Value}¦${Variables}`, Heap>
 									: never
-								: Operator extends 'box' ? BoxEach<A, Variables, Heap> extends [infer Boxed, infer Heap2] ? Ok<Next, Boxed, Heap2> : never
-								: Operator extends 'undefined' ? Evaluate<A, Variables, Heap> extends 'nil' ? Ok<Next, Variables, Heap> : `!global '${B & string}' already defined`
-								: Operator extends 'patch'
-									? A extends unknown[] ? Ok<Patch<A, B, Read<Variables, '‹*›'>>, Variables, Heap> : never
-									: Evaluate<A, Variables, Heap> extends infer Value extends string
-										? Value extends `!${string}` ? Value
-											: Operator extends 'new box'
-												? Allocate<Heap> extends [infer Id extends string, infer Heap2 extends string] ? Ok<Next, `${Key}&${Id}¦${Variables}`, `${Heap2}&${Id}⟩${Value}⟨`> : never
-												: Operator extends 'merge' ? Ok<Exclude<Next, 0>, `${Key}${Value}¦${Variables}`, Heap>
-												: Ok<(Value extends Falsy ? 'or' : 'and') extends Operator ? B : Next, `${Key}${Value}¦${Variables}`, Heap>
-										: never
 		: never;
 
 type BoxEach<Names, Variables extends string, Heap extends string> =

@@ -16,3 +16,19 @@ repeat n = bump() until say(n) > 8 print(n)
 local x = {v = 1}
 local function change() x.v = x.v * 10 return x.v end
 print(x.v, change(), x.v, change())
+
+-- The rightmost table store changes the captured locals used by the first one.
+local old, replacement = {}, {}
+local target, key, value = old, 1, "before"
+local proxy = setmetatable({}, { __newindex = function()
+	target, key, value = replacement, 2, "after"
+end })
+target[key], proxy[1] = value, true
+print(old[1], old[2], replacement[1], replacement[2], target == replacement, key, value)
+target, key, value = old, 1, "before"
+local function put() target[key], proxy[1] = value, true end
+put()
+print(old[1], old[2], replacement[1], replacement[2])
+local a, b = 4, 5
+a, b = b + 1, a + 1
+print(a, b)
