@@ -12,3 +12,10 @@ while true do n = n + 1 if n > 5 then break end end print(n)
 for i = 1, 12 do if i % 2 == 0 then goto_ = i end end print(goto_)
 local limit = 3
 for i = 1, limit do limit = 10 io.write(i, " ") end print(limit)
+
+-- Constant and dynamic bounds across a base-100 carry, including a descending non-unit step
+for i = 98, 101 do
+	for j = i, 96, -2 do io.write(j, " ") end
+	print()
+end
+for i = -101, -98 do io.write(i, " ") end print()

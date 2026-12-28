@@ -5,14 +5,18 @@
  */
 import type { Evaluate } from './evaluate.ts';
 
-type PureOperator = '+' | '-' | '*' | '//' | '%' | '<' | '<=' | 'and' | 'or' | 'not' | 'negate' | '..' | '&' | '|' | '~' | '<<' | '>>' | 'complement';
+// Split comparisons at the operator so the two sides can be cached independently.
+type PureOperator = '+' | '-' | '*' | '//' | '%' | 'and' | 'or' | 'not' | 'negate' | '..' | '&' | '|' | '~' | '<<' | '>>' | 'complement';
 
 /** These only look at the values that they get, and not at the tables that those can be. */
 type PureFunction = 'string.sub' | 'string.len' | 'string.rep' | 'string.upper' | 'string.lower' | 'string.reverse' | `math.${string}`;
 
 export type Optimize<Expression, Boxes> =
 	Expression extends string ? Expression
-		: Split<Expression, Boxes> extends [infer Changed, infer Names] ? Memo<Changed, Names> : Expression;
+		: Split<Expression, Boxes> extends [infer Changed, infer Names]
+			// Projecting four variables rarely pays for a whole expression. Keep it for repeated subexpressions like table keys.
+			? Names extends [string, string, string, string] ? Changed : Memo<Changed, Names>
+			: Expression;
 
 /** An error has to wait until the program gets to it. */
 export type Fold<Expression> = Evaluate<Expression, '', ''> extends infer Value ? Value extends `!${string}` ? Expression : Value : never;

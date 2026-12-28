@@ -81,8 +81,8 @@ type NotNumbers<A, B> =
 
 /** For numbers of more than one digit, and for everything that is not a number. */
 type Arithmetic<Operator, A, B> =
-	[A] extends [NotANumber] ? ArithmeticOnOthers<Operator, A, B>
-		: [B] extends [NotANumber] ? ArithmeticOnOthers<Operator, A, B>
+	A extends NotANumber ? ArithmeticOnOthers<Operator, A, B>
+		: B extends NotANumber ? ArithmeticOnOthers<Operator, A, B>
 		: Operator extends '+' ? AddLong<A, B>
 		: Operator extends '-' ? SubtractLong<A, B>
 		: Operator extends '*' ? MultiplyLong<A, B>
@@ -121,7 +121,7 @@ type EqualTables<A extends string, B extends string, Heap> =
 type Not<Value> = Value extends Falsy ? 'true' : Value extends `!${string}` ? Value : 'false';
 
 type OrderOf<A, B> =
-	[A] extends [NotANumber] ? OrderOfOthers<A, B> : [B] extends [NotANumber] ? OrderOfOthers<A, B> : Compare<A, B>;
+	A extends NotANumber ? OrderOfOthers<A, B> : B extends NotANumber ? OrderOfOthers<A, B> : Compare<A, B>;
 
 type OrderOfOthers<A, B> =
 	[A, B] extends [`"${infer TextA}`, `"${infer TextB}`] ? TextCompare<TextA, TextB>
@@ -193,7 +193,8 @@ type NegateValue<Value> = TypeOf<Value> extends 'number' ? Negate<Value> : Arith
 
 /**
  * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨:name⟩`, or
- * else a tuple of an operator and two operands.
+ * else a tuple of an operator and two operands. Matching the three numbered properties saves instantiating a
+ * tuple for each node. The arithmetic calls go through infer so the checker caches them by operand values.
  */
 export type Evaluate<E, Variables, Heap> =
 	E extends `‹${string}`
@@ -204,12 +205,12 @@ export type Evaluate<E, Variables, Heap> =
 			? E extends `⟨${string}`
 				? Heap extends `${string}${E}${infer Value}⟨${string}` ? Value : 'nil'
 				: E
-			: E extends [infer Operator, infer A, infer B] ? Operator extends '+' | '-' | '*' | '//' | '%'
-				? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-					: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-					: Operator extends '*' ? Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-					: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-					: Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
+			: E extends { 0: infer Operator; 1: infer A; 2: infer B; } ? Operator extends '+' | '-' | '*' | '//' | '%'
+				? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends '*' ? Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
 				: Operator extends '.' ? Index<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
 				: Operator extends 'and' | 'or' | 'not' | 'memo'
 					? Operator extends 'memo' ? Evaluate<A, Project<B, Variables>, ''> extends infer Value ? Value : never // not a tail call, because the compiler does not remember what those give
@@ -220,8 +221,8 @@ export type Evaluate<E, Variables, Heap> =
 							: never
 					: Operator extends '==' | '~=' | '<' | '<='
 						? Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-							: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-							: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
+							: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+							: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
 							: Not<Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>>
 						: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
 						: Operator extends 'pure' ? Pure<A, EvaluateList<B, Variables, Heap>, Heap>
@@ -234,19 +235,19 @@ export type Evaluate<E, Variables, Heap> =
 
 /** Only the variables with these names. */
 type Project<Names, Variables> =
-	Names extends [infer A extends string, infer B extends string]
+	Names extends { 0: infer A extends string; 1: infer B extends string; length: 2; }
 		? Variables extends `${string}${A}${infer ValueA}¦${string}`
 			? Variables extends `${string}${B}${infer ValueB}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦` : never
 			: never
-		: Names extends [infer A extends string, infer B extends string, infer C extends string]
+		: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; length: 3; }
 			? Variables extends `${string}${A}${infer ValueA}¦${string}`
 				? Variables extends `${string}${B}${infer ValueB}¦${string}`
 					? Variables extends `${string}${C}${infer ValueC}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦${C}${ValueC}¦` : never
 					: never
 				: never
-			: Names extends [infer A extends string]
+			: Names extends { 0: infer A extends string; length: 1; }
 				? Variables extends `${string}${A}${infer ValueA}¦${string}` ? `${A}${ValueA}¦` : never
-				: Names extends [infer A extends string, infer B extends string, infer C extends string, infer D extends string]
+				: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; 3: infer D extends string; length: 4; }
 					? Variables extends `${string}${A}${infer ValueA}¦${string}`
 						? Variables extends `${string}${B}${infer ValueB}¦${string}`
 							? Variables extends `${string}${C}${infer ValueC}¦${string}`

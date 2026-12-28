@@ -133,10 +133,22 @@ type MultiplyDigit<A, By extends string, Carry extends string = '0', Total exten
 			: never
 		: Carry extends '0' ? Total : `${Total}${Carry}`;
 
+/**
+ * For two digits on each side the outside products do not overlap. Put the low and high products
+ * side by side, then add the two cross products one place up. A missing high product means that
+ * at least one input has more than two digits.
+ */
 type MultiplyNatural<A, B> =
 	B extends Digit ? MultiplyDigit<A, B>
 		: A extends Digit ? MultiplyDigit<B, A>
-		: MultiplyDigits<A, B>;
+		: [A, B] extends [`${infer LowA}${infer HighA}`, `${infer LowB}${infer HighB}`]
+			? Product[HighA][HighB] extends infer High extends string
+				? string extends High ? MultiplyDigits<A, B>
+					: Product[LowA][LowB] extends `${infer Low}${infer Carry}`
+						? `${Low}${AddDigits<`${Carry extends '' ? '0' : Carry}${High}`, AddDigits<Product[LowA][HighB], Product[HighA][LowB]>>}`
+						: never
+				: never
+			: never;
 
 type MultiplyDigits<A, B, Shift extends string = '', Total = ''> =
 	B extends `${infer First}${infer Rest}`
@@ -167,11 +179,26 @@ type DivideTwoDigits<High extends string, Low extends string, B extends string, 
 			? Sum[Left][Low] extends `${infer Low2}${infer High2}` ? DivideTwoDigits<High2, Low2, B, Sum[Quotient][Digit]> : never
 			: never;
 
+/**
+ * Divide the high digits first so numbers with a common prefix share the cached quotient and remainder.
+ * Switch to tail recursion for longer dividends to keep the instantiation depth bounded.
+ */
+type DivideByDigit<A, B extends string> =
+	A extends `${infer Low}${infer Rest}`
+		? Rest extends '' ? DivideTwoDigits<'0', Low, B>
+			: Rest extends `${string}${string}${string}${string}${infer _}` ? DivideReversed<Reverse<A>, B>
+			: DivideByDigit<Rest, B> extends [infer High extends string, infer Carry extends string]
+				? DivideTwoDigits<Carry, Low, B> extends [infer Digit extends string, infer Left]
+					? [High extends '0' ? Digit : `${Digit}${High}`, Left]
+					: never
+				: never
+		: ['0', '0'];
+
 /** Takes the digits of the dividend from the highest down. */
-type DivideByDigit<Digits, B extends string, Quotient extends string = '', Remainder extends string = '0'> =
+type DivideReversed<Digits, B extends string, Quotient extends string = '', Remainder extends string = '0'> =
 	Digits extends `${infer First}${infer Rest}`
 		? DivideTwoDigits<Remainder, First, B> extends [infer Digit extends string, infer Left extends string]
-			? DivideByDigit<Rest, B, `${Digit}${Quotient}`, Left>
+			? DivideReversed<Rest, B, `${Digit}${Quotient}`, Left>
 			: never
 		: [TrimZeros<Quotient>, Remainder];
 
@@ -199,7 +226,7 @@ type DivideNatural<A, B, Moved extends string = ''> =
 	B extends '1' ? [A, Moved extends '' ? '0' : TrimZeros<Moved>]
 		: [A, B] extends [`${infer First}${infer RestA}`, `0${infer RestB}`]
 			? RestA extends '' ? ['0', TrimZeros<`${Moved}${First}`>] : DivideNatural<RestA, RestB, `${Moved}${First}`>
-			: (B extends `${infer Digit}${infer More}` ? More extends '' ? DivideByDigit<Reverse<A>, Digit> : DivideByLong<Reverse<A>, Multiples<B>> : never) extends [infer Quotient, infer Left extends string]
+			: (B extends `${infer Digit}${infer More}` ? More extends '' ? DivideByDigit<A, Digit> : DivideByLong<Reverse<A>, Multiples<B>> : never) extends [infer Quotient, infer Left extends string]
 				? [Quotient, TrimZeros<`${Moved}${Left}`>]
 				: never;
 
@@ -232,7 +259,7 @@ export type DivideLong<A, B> =
 			: A extends Digit ? '0'
 			: A extends `-${string}` ? First<DivideBoth<A, B>>
 			: B extends '1' ? A
-			: First<DivideByDigit<Reverse<A>, B>>
+			: First<DivideByDigit<A, B>>
 		: A extends `-${string}` ? First<DivideBoth<A, B>>
 		: B extends `0${infer RestB}` ? A extends `${string}${infer RestA}` ? RestA extends '' ? '0' : Divide<RestA, RestB> : never
 		: First<DivideBoth<A, B>>;
@@ -247,5 +274,5 @@ export type ModuloLong<A, B> =
 		? B extends '0' ? '!attempt to perform \'n%%0\''
 			: A extends Digit ? A
 			: A extends `-${string}` ? Last<DivideBoth<A, B>>
-			: Last<DivideByDigit<Reverse<A>, B>>
+			: Last<DivideByDigit<A, B>>
 		: Last<DivideBoth<A, B>>;

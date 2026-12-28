@@ -9,3 +9,8 @@ print(1000000007 * 998244353, 999999999999 // 1234567, 999999999999 % 1234567)
 local a, b = 17, 5
 print(a + b, a - b, b - a, a * b, a // b, a % b, -a, - -a)
 print(007, 100, 10, 0)
+
+-- Base-100 products with zero low digits, carries across both cross products and a longer operand
+for _, n in ipairs({100, 101, 199, 9900, 9999, 10000, 10001, 123456789}) do
+	print(n * 100, -n * 101, n * 9999, n * n, n // 37, n % 37)
+end
