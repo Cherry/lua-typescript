@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-150 -150 300 300">
+	<!-- The Lua logo. Graphic design by Alexandre Nakonechnyj, https://www.lua.org/images/. Only the orbiting text is ours, which its license allows. -->
+	<circle r="100" fill="#000080"/>
+	<circle cx="41.42" cy="-41.42" r="29.29" fill="#fff"/>
+	<circle cx="100" cy="-100" r="29.29" fill="#000080"/>
+	<text y="50" fill="#fff" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="90" text-anchor="middle">Lua</text>
+	<g fill="none" stroke="#808080" stroke-width="3" stroke-dasharray="11.28">
+		<path d="M111.97 -64.64A129.29 129.29 0 1 1 -129.29 0"/>
+		<path d="M64.64 -111.97A129.29 129.29 0 0 0 22.45 -127.33"/>
+	</g>
+	<path id="orbit" d="M-91.65 76.9A119.64 119.64 0 0 1 91.65 -76.9" fill="none"/>
+	<text fill="#808080" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="36" text-anchor="middle"><textPath href="#orbit" startOffset="50%" textLength="199">lua-typescript</textPath></text>
+</svg>

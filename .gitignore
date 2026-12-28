@@ -5,3 +5,5 @@ coverage
 
 # programs written by the tests and benchmarks
 .cache
+site/generated
+.wrangler
