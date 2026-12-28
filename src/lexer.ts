@@ -23,7 +23,7 @@ type Lower = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | '
 type Letter = Lower | Uppercase<Lower> | '_';
 type Decimal = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type WordChar = Letter | Decimal;
-type Space = ' ' | '\n' | '\t' | '\r';
+type Space = ' ' | '\n' | '\t' | '\r' | '\v' | '\f';
 
 type Keyword =
 	| 'and' | 'break' | 'do' | 'else' | 'elseif' | 'end' | 'false' | 'for' | 'function' | 'goto' | 'if' | 'in'
@@ -31,7 +31,7 @@ type Keyword =
 
 type LongOperator = '==' | '~=' | '<=' | '>=' | '//' | '..' | '<<' | '>>' | '::';
 type Operator =
-	| '+' | '-' | '*' | '%' | '#' | '<' | '>' | '=' | '(' | ')' | '{' | '}' | '[' | ']' | ';' | ':' | ',' | '.' | '&' | '|' | '~';
+	| '+' | '-' | '*' | '/' | '^' | '%' | '#' | '<' | '>' | '=' | '(' | ')' | '{' | '}' | '[' | ']' | ';' | ':' | ',' | '.' | '&' | '|' | '~';
 
 /** What makes splitting a line at its spaces wrong. */
 type Delimiter = '"' | '\'' | '--' | '[[' | '[=';
@@ -66,7 +66,7 @@ type Scan<S, Tokens extends string = ''> =
 		: S extends `${infer Char}${infer Rest}`
 			? Char extends Letter ? ScanWord<Rest, Char, Tokens>
 				: Char extends Decimal ? ScanNumber<Rest, Char, Tokens>
-				: Char extends '\t' | '\r' ? Scan<Rest, Tokens>
+				: Char extends Space ? Scan<Rest, Tokens>
 				: Rest extends `${infer Second}${infer After}`
 					? `${Char}${Second}` extends LongOperator
 						? S extends `...${infer End}` ? Scan<End, `${Tokens}...¦`> : Scan<After, `${Tokens}${Char}${Second}¦`>
@@ -76,7 +76,6 @@ type Scan<S, Tokens extends string = ''> =
 
 type ScanOperator<Char extends string, Rest, Tokens extends string> =
 	Char extends Operator ? Scan<Rest, `${Tokens}${Char}¦`>
-		: Char extends '/' | '^' ? `${Tokens}!'${Char}' makes floats, which are not supported¦`
 		: `${Tokens}!unexpected symbol near '${Char}'¦`;
 
 type Words<Line, Tokens extends string = ''> =
@@ -98,15 +97,20 @@ type Delimited<S, Line> =
 				: (Rest extends `${infer Quote extends '"' | '\''}${infer Text}` ? Quoted<Text, Quote> : LongBracket<Rest>) extends infer Found
 					? Found extends [infer Text extends string, infer After] ? [`${Words<Start>}"${Text}¦`, After]
 						: Found extends { error: infer Message extends string; } ? [`${Words<Start>}!${Message}¦`, '']
+						: Found extends 'none' ? [`${Words<Start>}!invalid long string delimiter¦`, '']
 						: [`${Words<Start>}!unfinished string¦`, '']
 					: never
 			: never
 		: never;
 
-type LongBracket<S> =
-	S extends `[${infer Level extends '' | '=' | '==' | '===' | '===='}[${infer Rest}`
-		? Rest extends `${infer Text}]${Level}]${infer After}` ? [Text extends `\n${infer Trimmed}` ? Trimmed : Text, After] : 'unfinished'
-		: 'none';
+type LongBracket<S> = S extends `[${infer Rest}` ? BracketLevel<Rest> : 'none';
+
+/** A long bracket can have any number of equals signs. Only its exact closing delimiter ends it. */
+type BracketLevel<S, Level extends string = ''> =
+	S extends `=${infer Rest}` ? BracketLevel<Rest, `${Level}=`>
+		: S extends `[${infer Rest}`
+			? Rest extends `${infer Text}]${Level}]${infer After}` ? [Text extends `\n${infer Trimmed}` ? Trimmed : Text, After] : 'unfinished'
+			: 'none';
 
 type Quoted<S, Quote extends string> =
 	S extends `${infer Text}${Quote}${infer Rest}`
@@ -118,13 +122,14 @@ interface Escapes { 'n': '\n'; 't': '\t'; 'r': '\r'; 'a': '\u{7}'; 'b': '\b'; 'f
 type Escaped<S, Quote extends string, Result extends string = ''> =
 	S extends `${infer Text}${Quote}${infer Rest}`
 		? Text extends `${infer Start}\\${string}`
-			? S extends `${Start}\\${infer Escape}${infer After}`
-				? Escape extends keyof Escapes ? Escaped<After, Quote, `${Result}${Start}${Escapes[Escape]}`>
-					: Escape extends 'z' ? Escaped<SkipSpace<After>, Quote, `${Result}${Start}`>
-					: Escape extends Decimal ? AfterCode<DecimalCode<`${Escape}${After}`>, Quote, `${Result}${Start}`>
-					: Escape extends 'x' | 'u' ? AfterCode<HexadecimalCode<Escape, After>, Quote, `${Result}${Start}`>
-					: { error: 'invalid escape sequence'; }
-				: never
+			? Start extends `${string}\n${string}` ? 'unfinished'
+				: S extends `${Start}\\${infer Escape}${infer After}`
+					? Escape extends keyof Escapes ? Escaped<After, Quote, `${Result}${Start}${Escapes[Escape]}`>
+						: Escape extends 'z' ? Escaped<SkipSpace<After>, Quote, `${Result}${Start}`>
+						: Escape extends Decimal ? AfterCode<DecimalCode<`${Escape}${After}`>, Quote, `${Result}${Start}`>
+						: Escape extends 'x' | 'u' ? AfterCode<HexadecimalCode<Escape, After>, Quote, `${Result}${Start}`>
+						: { error: 'invalid escape sequence'; }
+					: never
 			: Text extends `${string}\n${string}` ? 'unfinished' : [`${Result}${Text}`, Rest]
 		: 'unfinished';
 
@@ -132,7 +137,8 @@ type SkipSpace<S> = S extends `${Space}${infer Rest}` ? SkipSpace<Rest> : S;
 
 type AfterCode<Found, Quote extends string, Result extends string> =
 	Found extends [infer Code, infer Rest]
-		? Code extends keyof CharOf ? Escaped<Rest, Quote, `${Result}${CharOf[Code]}`> : { error: 'this character code is not supported'; }
+		? Code extends 'invalid' ? { error: 'invalid escape sequence'; }
+			: Code extends keyof CharOf ? Escaped<Rest, Quote, `${Result}${CharOf[Code]}`> : { error: 'this character code is not supported'; }
 		: { error: 'invalid escape sequence'; };
 
 type DecimalCode<S, Digits extends string = ''> =
@@ -142,7 +148,7 @@ type NextDecimal<S, Digits extends string> =
 
 type HexadecimalCode<Kind, S> =
 	Kind extends 'x' ? S extends `${infer High}${infer Low}${infer Rest}` ? [FromHexadecimalText<`${High}${Low}`>, Rest] : 'invalid'
-		: S extends `{${infer Text}}${infer Rest}` ? [FromHexadecimalText<Text>, Rest] : 'invalid';
+		: S extends `{${infer Text}}${infer Rest}` ? Text extends '' ? 'invalid' : [FromHexadecimalText<Text>, Rest] : 'invalid';
 
 type FromHexadecimalText<S, Value = '0'> =
 	S extends `${infer Char}${infer Rest}`
@@ -156,11 +162,18 @@ type Lines<S, Tokens extends string = ''> =
 			: Lines<Rest, `${Tokens}${Words<Line>}`>
 		: S extends '' ? `${Tokens}$¦` : Lines<`${S & string}\n`, Tokens>;
 
-export type Tokens<Source> = Lines<Source>;
+/** Lua counts CR, LF, CRLF and LFCR as one newline each, including inside long strings. */
+type Normalize<S, Result extends string = ''> =
+	S extends `${infer Before}\r${infer After}`
+		? Before extends `${string}\n` ? Normalize<After, `${Result}${Before}`>
+			: Normalize<After extends `\n${infer Rest}` ? Rest : After, `${Result}${Before}\n`>
+		: `${Result}${S & string}`;
+
+export type Tokens<Source> = Lines<Normalize<Source>>;
 
 /** The line of a token, from the tokens that start with it. Only errors need this, so it goes through the source again. */
 export type LineOf<Source, Rest> =
-	Tokens<Source> extends `${infer Start}${Rest & string}` ? ToText<FindLine<Source, Start>> : '?';
+	Tokens<Source> extends `${infer Start}${Rest & string}` ? ToText<FindLine<Normalize<Source>, Start>> : '?';
 
 type FindLine<S, Start, Line = '1'> =
 	S extends `${infer Text}\n${infer Rest}`

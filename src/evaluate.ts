@@ -95,6 +95,11 @@ type ArithmeticOnOthers<Operator, A, B> =
 type ArithmeticOnText<Operator, A, NumberA, B, NumberB> =
 	NumberA extends 'nil' ? NotNumbers<A, B> : NumberB extends 'nil' ? NotNumbers<A, B> : Arithmetic<Operator, NumberA, NumberB>;
 
+/** Keep these operators available to metamethods without silently rounding a floating-point result. */
+type FloatOperation<Operator extends string, A, B> =
+	A extends NotANumber ? NotNumbers<A, B> : B extends NotANumber ? NotNumbers<A, B>
+	: `!'${Operator}' makes floats, which are not supported`;
+
 type Plus<A, B> = Sum[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'+', A, B> : Total : never;
 type Minus<A, B> = Difference[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'-', A, B> : Total : never;
 type Times<A, B> = Product[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'*', A, B> : Total : never;
@@ -230,6 +235,7 @@ export type Evaluate<E, Variables, Heap> =
 						: Operator extends 'item' ? Item<Read<Variables, A & string>, B>
 						: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>>
 						: Operator extends 'only' ? Evaluate<A, Variables, Heap>
+						: Operator extends '/' | '^' ? FloatOperation<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
 						: Bitwise<Operator, Evaluate<A, Variables, Heap>, Operator extends 'complement' ? '0' : Evaluate<B, Variables, Heap>>
 			: never;
 

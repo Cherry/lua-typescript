@@ -57,3 +57,14 @@ print((pcall(function() return a + nil end)), (pcall(function() return a < 1 end
 print(getmetatable(a) == Vector, #setmetatable({ 1, 2, 3 }, {}))
 local counted, reads = setmetatable({}, { __index = function(_, k) return k * 2 end }), 0
 for i = 1, 3 do reads = reads + counted[i] end print(reads)
+
+-- Power groups to the right and binds tighter than unary minus. Division groups to the left.
+local expr = {}
+local function term(s) return setmetatable({s = s}, expr) end
+function expr.__tostring(x) return x.s end
+function expr.__pow(x, y) return term("(" .. tostring(x) .. "^" .. tostring(y) .. ")") end
+function expr.__div(x, y) return term("(" .. tostring(x) .. "/" .. tostring(y) .. ")") end
+function expr.__unm(x) return term("-" .. tostring(x)) end
+local x, y = term("x"), term("y")
+print(-x ^ y ^ 2, (-x) ^ y, x ^ -2, 2 ^ x, x / y / 2, 3 / x ^ y)
+print(false and 1 / 2, true or 2 ^ 3)

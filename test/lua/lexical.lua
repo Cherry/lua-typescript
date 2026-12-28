@@ -20,3 +20,14 @@ print(7 // 2 * 2 + 7 % 2, 2 .. 3)
 local function f(...) local x, y = ... return y, x, select("#", ...) end
 print(f(1, 2, 3), (f(1, 2)))
 print(f{1} == nil, type(f"x"), #{ f(1, 2, 3) }, #{ f(1, 2, 3), 1 })
+
+-- Matching levels above four, with shorter delimiters in the body
+print([======[
+a]=====]b[[c]]d]======])
+--[========[ ]] ]=======] print("hidden")
+]========] print "after"
+
+-- Numeric escapes, including embedded NUL and the ends of the ASCII range
+local controls = "\0\001\x07\u{1b}\031\x7f"
+print(#controls, string.byte(controls, 1, 6))
+print(controls == string.char(0, 1, 7, 27, 31, 127), "\0007" == "\x007")

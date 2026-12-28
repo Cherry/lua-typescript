@@ -9,6 +9,8 @@ interface Events {
 	'+': '__add';
 	'-': '__sub';
 	'*': '__mul';
+	'/': '__div';
+	'^': '__pow';
 	'//': '__idiv';
 	'%': '__mod';
 	'..': '__concat';

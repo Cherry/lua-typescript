@@ -23,3 +23,29 @@ print(named(1, "a", "b"))
 print(select("#", named(1, nil, nil)))
 local function captured(...all) return function() return all.n end end
 print(captured(1, 2, 3)())
+
+-- Mutations, nil holes, adjusted results and shadowing the parameter name
+local function edit(...args)
+	local alias = args
+	alias[1], alias[3], alias.n = "new", "extra", 4
+	print(select("#", ...), ...)
+	local a, b, c, d = ...
+	print(a, b, c, d, (...))
+	local t = {0, ...,}
+	print(t[1], t[2], t[3], t[4])
+	local args = {}
+	alias.n = 1
+	print(args[1], ...)
+	alias.n = 0
+	print(select("#", ...), (...))
+	alias.n = 3
+	return ...
+end
+print(edit("old", nil))
+local function bad(...t) t.n = "2" return ... end
+print((pcall(bad, "a", "b")))
+local list = {0, pass(1, 2, 3);}
+print(#list, table.unpack(list))
+
+local function duplicate(x, x) return x end
+print(duplicate(1, 2), duplicate(1))

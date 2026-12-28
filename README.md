@@ -158,15 +158,13 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 
 ## What is different from real Lua
 
-- Numbers are integers, without a size limit, so `factorial(50)` is exact. There are no floats, and no `/` or `^`.
+- Numbers are integers, without a size limit, so `factorial(50)` is exact. Floating-point numbers are unsupported. The `/` and `^` operators work through `__div` and `__pow` metamethods, but numeric division and powers that produce floats raise an error. Use `//` for floor division.
 - `string.find` only looks for plain text, and there are no other functions that take patterns.
 - Bitwise operators and hexadecimal literals work on 64 bits, like in Lua. All other arithmetic goes on past that.
 - There is no `require`, `load`, `os` or `utf8`, and no `__close`, `__gc` or `__mode`.
-- A `goto` without a label is an error when the program gets to it, not before. One that jumps into the scope of a variable finds `nil` in it.
-- `...` keeps the values from the call when a function changes the table of a named vararg (`...t`).
 - `<close>` is the same as `<const>`, since there is no `__close`.
 - `string.format` knows `%d`, `%i`, `%s` and `%%`, with widths.
-- `#` counts characters where Lua counts bytes.
+- `#` counts characters where Lua counts bytes. Numeric string escapes, `string.byte` and `string.char` support ASCII codes 0 through 127.
 - The characters `‹ › ⟨ ⟩ ¦` cannot be in a program, because the interpreter uses them for its memory.
 - Functions can be nested about 12 deep.
 
