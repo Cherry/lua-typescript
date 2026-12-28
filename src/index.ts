@@ -5,36 +5,42 @@ import type {
 	ToType,
 } from './convert.ts';
 import type { Text } from './evaluate.ts';
-import type { SortSource } from './library.ts';
+import type { LineOf, Tokens } from './lexer.ts';
+import type { WrittenInLua } from './library.ts';
 import type {
-	LineOf,
 	Machine,
 	Run,
 	Slice,
+	World,
 } from './machine.ts';
 import type { EmptyHeap, Pack, Reserved } from './memory.ts';
 import type { Parse } from './parser.ts';
-import type { Digit } from './tables.ts';
 
 export type { Input } from './convert.ts';
 
 /** A program that can be run a part at a time. */
 export type Program = [state: unknown, source: unknown];
 
-type Prepare<Source extends string> = Source extends `${string}table.sort${string}` ? `${SortSource}${Source}` : Source;
+/** Puts what a program uses of the library that is written in Lua in front of it. */
+type Prepare<Source extends string, Names extends string = keyof WrittenInLua> =
+	Names extends keyof WrittenInLua ? Source extends `${string}${Names}${string}` ? `${WrittenInLua[Names]}${Source}` : Source : never;
 
 type Load<Source extends string, Arguments> =
 	Source extends `${string}${Reserved}${string}`
 		? [['error', '"‹ › ⟨ ⟩ and ¦ cannot be used in a program', EmptyHeap, ''], Source]
-		: Parse<Source> extends infer Parsed
-			? Parsed extends [infer Code, infer Functions]
-				? FromTypes<Arguments, EmptyHeap> extends [infer Values, infer Heap extends string]
-					? [Machine<Code, `‹...›${Pack<Values>}‹`, [], [], Heap, ['', Functions]>, Source]
+		: Parse<Tokens<Source>> extends infer Parsed
+			? Parsed extends [infer Blocks extends World[0], infer Scope]
+				? FromTypes<Arguments, Builtins<Scope>> extends [infer Values, infer Heap extends string]
+					? [Machine<Blocks['0'], `‹...›${Pack<Values>}¦`, Heap, [], [Blocks, '', [], []]>, Source]
 					: never
 				: Parsed extends ['!', infer Message extends string, infer Rest]
 					? [['error', `"line ${LineOf<Source, Rest>}: ${Message}`, EmptyHeap, ''], Source]
 					: never
 			: never;
+
+/** Builtins that the program replaces start out as globals with the builtin in it. */
+type Builtins<Scope, Heap extends string = EmptyHeap> =
+	Scope extends `${string}⟨${infer Name}⟩${infer Rest}` ? Builtins<Rest, `${Heap}${Name}⟩${Name}⟨`> : Heap;
 
 /**
  * Starts a program without running it. The compiler allows 5 million instantiations for each statement, so a program
@@ -67,7 +73,7 @@ type OutputOf<State> =
 	State extends ['finished', unknown, unknown, infer Printed] ? Trim<Printed>
 		: State extends ['unknown'] ? string
 		: State extends ['error', infer Value, unknown, infer Printed extends string] ? `${Printed}error: ${Text<Value>}`
-		: State extends Machine<unknown, string, unknown, unknown, string, [infer Printed extends string, unknown]> ? `${Printed}(still running)` : never;
+		: State extends Machine<unknown, string, string, unknown, infer W extends World> ? `${W[1]}(still running)` : never;
 
 type ValueOf<State> =
 	State extends ['finished', infer Values, infer Heap, unknown]
@@ -102,7 +108,7 @@ export type Lua<Source extends string, Arguments extends readonly Input[] = []> 
 export type Eval<Source extends string, Arguments extends readonly Input[] = []> = ValueOf<Finish<Start<Source, Arguments>>>;
 
 /** Two digits, so that the lines below each other start at the same place. */
-type LineNumber<Before extends unknown[]> = `${Before['length'] & number}` extends infer Name extends string ? Name extends Digit ? `0${Name}` : Name : never;
+type LineNumber<Before extends unknown[]> = `${Before['length'] & number}` extends infer Name extends string ? Name extends `${string}${string}${infer _}` ? Name : `0${Name}` : never;
 
 type Lines<Printed extends string, Before extends unknown[] = [0], Result = unknown> =
 	Printed extends `${infer Line}\n${infer Rest}`

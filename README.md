@@ -22,7 +22,7 @@ type Greeting = Lua<`
 // "1: hello, types\n2: hello, tables\n3: hello, you"
 ```
 
-It has closures, metatables, varargs, multiple results, proper tail calls, `pcall`, `table.sort` with your own comparison and errors with line numbers. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
+It has closures, metatables with metamethods, coroutines, `goto`, bitwise operators, varargs, multiple results, proper tail calls, `pcall`, `table.sort` with your own comparison and errors with line numbers. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
 
 Please do not use this in production.
 
@@ -143,16 +143,16 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 
 | Program | Instantiations | tsc 6 | tsc 7 | tsrs | tsc-lua |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| (nothing) | 41,105 | 0.52 s | 0.05 s | 0.02 s | 0.41 s |
-| brainfuck | 389,030 | 1.26 s | 0.19 s | 0.07 s | 1.54 s |
-| factorial | 1,006,751 | 1.42 s | 0.29 s | 0.12 s | 2.49 s |
-| fizzbuzz | 98,565 | 0.67 s | 0.06 s | 0.02 s | 0.50 s |
-| hanoi | 157,580 | 0.75 s | 0.08 s | 0.03 s | 0.68 s |
-| life | 2,158,955 | 3.61 s | 0.90 s | 0.40 s | 7.54 s |
-| mandelbrot | 3,555,009 | 4.57 s | 1.26 s | 0.56 s | 11.23 s |
-| maze | 888,816 | 1.67 s | 0.38 s | 0.17 s | 3.23 s |
-| primes | 275,808 | 0.93 s | 0.14 s | 0.05 s | 1.08 s |
-| queens | 681,014 | 1.66 s | 0.31 s | 0.14 s | 2.32 s |
+| (nothing) | 47,434 | 0.63 s | 0.05 s | 0.02 s | 0.47 s |
+| brainfuck | 297,002 | 1.06 s | 0.17 s | 0.06 s | 1.38 s |
+| factorial | 118,298 | 0.79 s | 0.08 s | 0.03 s | 0.78 s |
+| fizzbuzz | 74,164 | 0.69 s | 0.05 s | 0.02 s | 0.62 s |
+| hanoi | 135,136 | 0.80 s | 0.08 s | 0.03 s | 0.84 s |
+| life | 1,069,508 | 2.19 s | 0.52 s | 0.21 s | 3.50 s |
+| mandelbrot | 2,608,726 | 4.02 s | 1.11 s | 0.43 s | 8.47 s |
+| maze | 525,592 | 1.42 s | 0.27 s | 0.10 s | 2.05 s |
+| primes | 216,368 | 0.93 s | 0.12 s | 0.04 s | 1.07 s |
+| queens | 572,905 | 1.45 s | 0.27 s | 0.10 s | 1.98 s |
 
 `node --run bench` measures it on yours.
 
@@ -160,25 +160,28 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 
 - Numbers are integers, without a size limit, so `factorial(50)` is exact. There are no floats, and no `/` or `^`.
 - `string.find` only looks for plain text, and there are no other functions that take patterns.
-- `__index` has to be a table, and there are no other metamethods.
-- There is no `goto`, no bitwise operators, no hexadecimal literals, no coroutines and no `require`.
+- Bitwise operators and hexadecimal literals work on 64 bits, like in Lua. All other arithmetic goes on past that.
+- There is no `require`, `load`, `os` or `utf8`, and no `__close`, `__gc` or `__mode`.
+- A `goto` without a label is an error when the program gets to it, not before. One that jumps into the scope of a variable finds `nil` in it.
 - `...` keeps the values from the call when a function changes the table of a named vararg (`...t`).
 - `<close>` is the same as `<const>`, since there is no `__close`.
 - `string.format` knows `%d`, `%i`, `%s` and `%%`, with widths.
 - `#` counts characters where Lua counts bytes.
 - The characters `‹ › ⟨ ⟩ ¦` cannot be in a program, because the interpreter uses them for its memory.
-- Programs can have a few hundred statements, nested about 20 deep.
+- Functions can be nested about 12 deep.
 
 Most of what is missing gives an error that says so.
 
 ## How it works
 
 - **[Lexer](src/lexer.ts) and [parser](src/parser.ts).** Template literal types take the source apart, and the parser makes a list of instructions. Constants are folded, and every variable gets a name of its own.
-- **[Memory](src/memory.ts) is a string.** `‹x›5‹y›7‹` is two variables. Reading one is a single template match, which the compiler does natively, so it costs the same with 5 variables or 1,000. A tuple would cost an instantiation for each element.
-- **[Integers](src/integers.ts) are strings of digits, lowest first**, so arithmetic starts where the carry does. Twelve is `'21'`. Everything comes from [generated tables](src/tables.ts) for single digits.
+- **[Memory](src/memory.ts) is a string.** `‹x›5¦‹y›7¦` is two variables. Reading one is a single template match, which the compiler does natively, so it costs the same with 5 variables or 1,000. A tuple would cost an instantiation for each element.
+- **[Integers](src/integers.ts) are strings of digits in base 100, lowest first**, so arithmetic starts where the carry does and most numbers are a digit or two. 12 is `'C'` and 1,234 is `'YC'`. Everything comes from [generated tables](src/tables.ts) for single digits.
 - **[The machine](src/machine.ts) is one tail recursive type.** The compiler allows 1,000 tail calls in a row, so it stops after 900 instructions, gives its whole state as a type, and starts again from there.
 
-Two surprises on the way were about what the compiler puts off. Arguments that nothing reads yet pile up until they are too deep, so everything that changes goes through an `infer` first. And tuples that share a part are followed along every path to it, so 20 `if`s in a row used to be over a million paths. A union in the right place stops that.
+- **[The optimizer](src/optimize.ts) looks for arithmetic on a few variables.** The compiler remembers what a type gave for the same arguments, so the second time it is only a lookup.
+
+The surprises on the way were about what the compiler puts off. Arguments that nothing reads yet pile up until they are too deep, so everything that changes goes through an `infer` first. A tuple with a type alias inside is not worked out until something reads it, and then again for each reader, so 20 functions in a row used to take 11 million instantiations. Working out the alias before it goes in the tuple makes that 72 thousand.
 
 ## Development
 
