@@ -1,7 +1,7 @@
 /** Between Lua's values and TypeScript's types. */
 import type { Text } from './evaluate.ts';
 import type { NewTable, SetIndex } from './heap.ts';
-import type { AddOne, FlipInteger } from './integers.ts';
+import type { AddOne, FromText, ToText } from './integers.ts';
 import type { Reserved } from './memory.ts';
 
 /** A sequence becomes a tuple, and any other table an object. Integers too large for `number` become a `bigint`. */
@@ -12,9 +12,9 @@ export type ToType<Value, Heap> =
 		: Value extends 'false' ? false
 		: Value extends `{${string}` ? TableToType<Value, Heap>
 		: Value extends `${'(' | ':'}${string}` ? (...values: never[]) => unknown
-		: FlipInteger<Value> extends `${infer Integer extends number}` ? number extends Integer ? ToBigInt<Value> : Integer : ToBigInt<Value>;
+		: ToText<Value> extends `${infer Integer extends number}` ? number extends Integer ? ToBigInt<Value> : Integer : ToBigInt<Value>;
 
-type ToBigInt<Value> = FlipInteger<Value> extends `${infer Integer extends bigint}` ? Integer : never;
+type ToBigInt<Value> = ToText<Value> extends `${infer Integer extends bigint}` ? Integer : never;
 
 type TableToType<Table extends string, Heap> =
 	Entries<Heap, Table> extends infer All extends [string, unknown]
@@ -32,7 +32,7 @@ type Entries<Cells, Table extends string, All extends [string, unknown] = never,
 
 type Sequence<Heap, Table extends string, Position extends string, Values extends unknown[] = []> =
 	Heap extends `${string}⟨${Table}.${Position}⟩${infer Value}⟨${string}`
-		? Sequence<Heap, Table, AddOne<Position>, [...Values, ToType<Value, Heap>]>
+		? Sequence<Heap, Table, AddOne<Position> & string, [...Values, ToType<Value, Heap>]>
 		: Values;
 
 /** What can be passed to a program. */
@@ -50,15 +50,15 @@ type WidePart<Type> =
 		: Type extends object ? { [Key in keyof Type]: WidePart<Type[Key]> }[keyof Type] : never;
 
 /** Gives a value and the heap with everything that is in it. */
-export type FromType<Type, Heap extends string> =
+type FromType<Type, Heap extends string> =
 	Type extends string ? [Type extends `${string}${Reserved}${string}` ? '"?' : `"${Type}`, Heap]
-		: Type extends number | bigint ? [`${Type}` extends `${bigint}` ? FlipInteger<`${Type}`> : 'nil', Heap]
+		: Type extends number | bigint ? [`${Type}` extends `-${infer Digits}` ? `-${FromText<Digits> & string}` : `${Type}` extends `${bigint}` ? FromText<`${Type}`> : 'nil', Heap]
 		: Type extends boolean ? [`${Type}`, Heap]
 		: Type extends null | undefined ? ['nil', Heap]
 		: Type extends readonly unknown[] ? FromTuple<Type, Heap>
 		: FromObject<Type, UnionToTuple<keyof Type>, NewTable<Heap, []>>;
 
-export type FromTuple<Types, Heap extends string> =
+type FromTuple<Types, Heap extends string> =
 	FromTypes<Types, Heap> extends [infer Values, infer Heap2] ? NewTable<Heap2, Values> : never;
 
 export type FromTypes<Types, Heap extends string, Values extends unknown[] = []> =

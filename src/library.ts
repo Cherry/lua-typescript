@@ -1,24 +1,32 @@
 /** The standard library, or at least the parts of it that make sense in a type. */
+import type { ToUnsigned, Wrap } from './bits.ts';
 import type {
 	Falsy,
-	Index,
+	NotANumber,
 	Text,
 	TypeOf,
 } from './evaluate.ts';
-import type { NewTable, Next, SetIndex } from './heap.ts';
+import type {
+	NewTable,
+	Next,
+	SetIndex,
+	SetRaw,
+} from './heap.ts';
 import type {
 	Add,
 	AddOne,
 	Compare,
-	FlipInteger,
+	FromText,
+	Modulo,
 	Multiply,
 	Negate,
 	Reverse,
 	Subtract,
 	SubtractOne,
-	TrimZeros,
+	ToText,
 } from './integers.ts';
 import type { ReadHeap, WriteHeap } from './memory.ts';
+import type { HandlerOf } from './metamethods.ts';
 import type {
 	Find,
 	Format,
@@ -26,30 +34,35 @@ import type {
 	Repeat,
 	Substring,
 } from './strings.ts';
-import type { CharOf, CodeOf, Digit } from './tables.ts';
+import type { CharOf, CodeOf } from './tables.ts';
 
 /** Functions with one result and no effects, which expressions can call without leaving the expression. */
 export type PureName =
 	| 'type' | 'tostring' | 'tonumber' | 'rawequal' | 'rawget' | 'rawlen' | 'getmetatable'
-	| 'math.max' | 'math.min' | 'math.abs' | 'math.floor' | 'math.ceil' | 'math.tointeger'
+	| 'math.max' | 'math.min' | 'math.abs' | 'math.floor' | 'math.ceil' | 'math.tointeger' | 'math.type' | 'math.ult' | 'math.fmod'
 	| 'string.len' | 'string.sub' | 'string.rep' | 'string.reverse' | 'string.upper' | 'string.lower'
 	| 'string.char' | 'string.format'
 	| 'table.concat';
 
+/** The ones that never need a metamethod. */
+export type QuickName = Exclude<PureName, 'tostring' | 'string.format'>;
+
 export type BuiltinName =
 	| PureName
-	| 'print' | 'io.write' | 'error' | 'assert' | 'pcall' | 'select' | 'next' | 'pairs' | 'ipairs' | 'setmetatable' | 'rawset'
+	| 'print' | 'io.write' | 'error' | 'assert' | 'pcall' | 'xpcall' | 'select' | 'next' | 'pairs' | 'ipairs' | 'setmetatable' | 'rawset'
+	| 'coroutine.create' | 'coroutine.resume' | 'coroutine.yield' | 'coroutine.wrap' | 'coroutine.status' | 'coroutine.isyieldable'
+	| 'coroutine.running' | 'coroutine.close'
 	| 'string.byte' | 'string.find' | 'table.insert' | 'table.remove' | 'table.unpack' | 'table.pack' | 'table.create';
 
-export type LibraryName = 'math' | 'string' | 'table' | 'io';
+export type LibraryName = 'math' | 'string' | 'table' | 'io' | 'coroutine';
 
 export interface Constants {
 	'_VERSION': '"Lua 5.5';
-	'math.maxinteger': '7085774586302733229';
-	'math.mininteger': '-8085774586302733229';
+	'math.maxinteger': '7zÒvÉ3ÍXM9';
+	'math.mininteger': '-8zÒvÉ3ÍXM9';
 }
 
-type IsInteger<Value> = Value extends `!${string}` ? false : TypeOf<Value> extends 'number' ? true : false;
+type IsInteger<Value> = Value extends NotANumber ? false : true;
 
 type BadArgument<Name, Position extends number, Expected extends string, Value> =
 	Value extends `!${string}` ? Value
@@ -69,7 +82,7 @@ type Trim<S> = S extends `${Space}${infer Rest}` ? Trim<Rest> : S extends `${inf
 type FromBase<S, Base, Total = '0'> =
 	S extends `${infer Char}${infer Rest}`
 		? Char extends keyof CodeOf
-			? Subtract<CodeOf[Char], Char extends Digit ? '84' : '78'> extends infer Value
+			? Subtract<CodeOf[Char], Char extends '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' ? 'o' : 'Ý'> extends infer Value
 				? Value extends `-${string}` ? 'nil'
 					: Compare<Value, Base> extends '<' ? FromBase<Rest, Base, Add<Multiply<Total, Base>, Value>> : 'nil'
 				: never
@@ -80,12 +93,12 @@ type FromBase<S, Base, Total = '0'> =
 type Numeral<S, Base> =
 	S extends `-${infer Digits}` ? Numeral<Digits, Base> extends infer Value ? Value extends 'nil' ? 'nil' : Negate<Value> : never
 		: S extends '' ? 'nil'
-		: Base extends '01'
-			? `1${S & string}` extends `${bigint}` ? TrimZeros<Reverse<S>>
-				: Lowercase<S & string> extends `0x${infer Digits}` ? Digits extends '' ? 'nil' : FromBase<Digits, '61'> : 'nil'
+		: Base extends 'A'
+			? `1${S & string}` extends `${bigint}` ? FromText<S>
+				: Lowercase<S & string> extends `0x${infer Digits}` ? Digits extends '' ? 'nil' : FromBase<Digits, 'G'> extends infer Value ? Value extends 'nil' ? 'nil' : Wrap<Value> : never : 'nil'
 			: FromBase<Lowercase<S & string>, Base>;
 
-export type ToNumber<Value, Base = '01'> =
+export type ToNumber<Value, Base = 'A'> =
 	Value extends `!${string}` ? Value
 		: Value extends `"${infer Content}` ? Numeral<Trim<Content>, Base>
 		: TypeOf<Value> extends 'number' ? Value : 'nil';
@@ -95,20 +108,22 @@ type Characters<Values, Result extends string = '"'> =
 		? Code extends keyof CharOf ? Characters<Rest, `${Result}${CharOf[Code]}`> : BadArgument<'char', 1, 'printable character', Code>
 		: Result;
 
-type Texts<Values, Result extends unknown[] = []> =
+type Texts<Values, Heap, Result extends unknown[] = []> =
 	Values extends [infer Value, ...infer Rest]
-		? Value extends `!${string}` ? Value : Texts<Rest, [...Result, Text<Value>]>
+		? ToString<Value & string, Heap> extends infer Content
+			? Content extends `"${infer Shown}` ? Texts<Rest, Heap, [...Result, Shown]> : Content
+			: never
 		: Result;
 
 type Join<Table extends string, Separator extends string, From extends string, To, Heap, Result extends string = '"'> =
 	Compare<From, To> extends '>' ? Result
 		: ReadHeap<Heap, `${Table}.${From}`> extends infer Value
 			? TypeOf<Value> extends 'string' | 'number'
-				? Join<Table, Separator, AddOne<From>, To, Heap, `${Result}${Text<Value>}${From extends To ? '' : Separator}`>
-				: `!invalid value (at index ${FlipInteger<From>}) in table for 'concat'`
+				? Join<Table, Separator, AddOne<From> & string, To, Heap, `${Result}${Text<Value>}${From extends To ? '' : Separator}`>
+				: `!invalid value (at index ${ToText<From> & string}) in table for 'concat'`
 			: never;
 
-type StringFunction<Name, Content extends string, A, B, Rest> =
+type StringFunction<Name, Content extends string, A, B, Rest, Heap> =
 	Name extends 'string.sub'
 		? IsInteger<A> extends true
 			? B extends 'nil' ? `"${Substring<Content, A, '-1'>}`
@@ -118,14 +133,14 @@ type StringFunction<Name, Content extends string, A, B, Rest> =
 			? IsInteger<A> extends true
 				? A extends `-${string}` ? '"'
 					: B extends `"${infer Separator}`
-						? A extends '0' ? '"' : `"${Repeat<`${Content}${Separator}`, SubtractOne<A>>}${Content}`
-						: `"${Repeat<Content, A>}`
+						? A extends '0' ? '"' : Repeat<`${Content}${Separator}`, SubtractOne<A>> extends infer Repeated extends string ? `"${Repeated}${Content}` : never
+						: Repeat<Content, A> extends infer Repeated extends string ? `"${Repeated}` : never
 				: BadArgument<Name, 2, 'number', A>
 			: Name extends 'string.len' ? Length<Content>
 			: Name extends 'string.upper' ? `"${Uppercase<Content>}`
 			: Name extends 'string.lower' ? `"${Lowercase<Content>}`
 			: Name extends 'string.reverse' ? `"${Reverse<Content>}`
-			: Texts<Rest> extends infer Values ? Values extends string ? Values : Format<Content, Values> : never;
+			: Texts<Rest, Heap> extends infer Values ? Values extends string ? Values : Format<Content, Values> : never;
 
 type First<Values> = Values extends [infer Value, ...unknown[]] ? Value : 'nil';
 type Second<Values> = Values extends [unknown, infer Value, ...unknown[]] ? Value : 'nil';
@@ -134,30 +149,54 @@ type Fourth<Values> = Values extends [unknown, unknown, unknown, infer Value, ..
 type Default<Value, Otherwise> = Value extends 'nil' ? Otherwise : Value;
 type Tail<Values> = Values extends [unknown, ...infer Rest] ? Rest : [];
 
-type TextOfString<Value> = Value extends `"${infer Content}` ? Content : Value extends `!${string}` ? never : TypeOf<Value> extends 'number' ? FlipInteger<Value> : never;
+type TextOfString<Value> = Value extends `"${infer Content}` ? Content : Value extends `!${string}` ? never : TypeOf<Value> extends 'number' ? ToText<Value> : never;
+
+type ToString<Value extends string, Heap> =
+	Value extends `!${string}` ? Value
+		: Value extends `{${string}` ? HandlerOf<Value, '__tostring', Heap> extends 'nil' ? `"${Text<Value>}` : '!attempt to use __tostring'
+		: `"${Text<Value>}`;
 
 export type Pure<Name, Arguments, Heap> =
+	Name extends 'string.sub'
+		? Arguments extends [`"${infer Content}`, infer A, infer B]
+			? A extends NotANumber ? BadArgument<Name, 2, 'number', A> : B extends NotANumber ? BadArgument<Name, 3, 'number', B> : `"${Substring<Content, A, B>}`
+			: PureOfAny<Name, Arguments, Heap>
+		: PureOfAny<Name, Arguments, Heap>;
+
+type PureOfAny<Name, Arguments, Heap> =
 	Name extends 'string.char' ? Characters<Arguments>
 		: Arguments extends [infer A extends string, ...unknown[]]
 			? Name extends `string.${string}`
 				? [TextOfString<A>] extends [never]
 					? BadArgument<Name, 1, 'string', A>
-					: StringFunction<Name, TextOfString<A>, Second<Arguments>, Third<Arguments>, Tail<Arguments>>
+					: StringFunction<Name, TextOfString<A>, Second<Arguments>, Third<Arguments>, Tail<Arguments>, Heap>
 				: Name extends 'math.max' ? Largest<Name, Arguments, A, '>'>
 				: Name extends 'math.min' ? Largest<Name, Arguments, A, '<'>
 				: Name extends 'math.abs' | 'math.floor' | 'math.ceil' | 'math.tointeger'
 					? IsInteger<A> extends true
 						? Name extends 'math.abs' ? A extends `-${string}` ? Negate<A> : A : A
 						: BadArgument<Name, 1, 'number', A>
-					: Name extends 'tostring' ? A extends `!${string}` ? A : `"${Text<A>}`
+					: Name extends 'math.type' ? A extends `!${string}` ? A : IsInteger<A> extends true ? '"integer' : 'nil'
+					: Name extends 'math.ult' | 'math.fmod' ? OnTwo<Name, A, Second<Arguments>>
+					: Name extends 'tostring' ? ToString<A, Heap>
 					: Name extends 'type' ? A extends `!${string}` ? A : `"${TypeOf<A>}`
-					: Name extends 'tonumber' ? ToNumber<A, Default<Second<Arguments>, '01'>>
+					: Name extends 'tonumber' ? ToNumber<A, Default<Second<Arguments>, 'A'>>
 					: Name extends 'table.concat' ? Concatenated<A, Default<Second<Arguments>, '"'>, Default<Third<Arguments>, '1'>, Fourth<Arguments>, Heap>
 					: Name extends 'getmetatable' ? A extends `{${string}` ? ReadHeap<Heap, `${A}^`> : 'nil'
 					: Name extends 'rawequal' ? A extends Second<Arguments> ? 'true' : 'false'
 					: Name extends 'rawget' ? ReadHeap<Heap, `${A}.${Second<Arguments> & string}`>
 					: A extends `"${infer Content}` ? Length<Content> : ReadHeap<Heap, `${A}#`>
 			: NoArguments<Name>;
+
+type OnTwo<Name, A, B> =
+	IsInteger<A> extends false ? BadArgument<Name, 1, 'number', A>
+		: IsInteger<B> extends false ? BadArgument<Name, 2, 'number', B>
+		: Name extends 'math.ult' ? Compare<ToUnsigned<A>, ToUnsigned<B>> extends '<' ? 'true' : 'false'
+		: B extends '0' ? '!bad argument #2 to \'fmod\' (zero)'
+		// unlike `%`, the result has the sign of the first one
+		: A extends `-${infer Digits}` ? Negate<Modulo<Digits, WithoutSign<B>>> : Modulo<A, WithoutSign<B>>;
+
+type WithoutSign<N> = N extends `-${infer Digits}` ? Digits : N;
 
 type NoArguments<Name> = `!bad argument #1 to '${Name extends `${string}.${infer Short}` ? Short : Name & string}' (value expected)`;
 
@@ -256,7 +295,7 @@ export type Call<Name, Arguments, Heap extends string> =
 				? NewTable<Heap, Arguments> extends [infer Table extends string, infer Changed extends string] ? [[Table], SetIndex<Changed, Table, '"n', CountOf<Arguments>>, ''] : never
 				: Name extends 'error' ? Raise<First<Arguments> & string, Second<Arguments>>
 				: Arguments extends [infer A extends string, ...unknown[]]
-					? Name extends 'next' | 'pairs' | 'ipairs' | 'ipairs.next' | 'setmetatable' | 'rawset' | 'table.unpack' | 'table.insert' | 'table.remove'
+					? Name extends 'next' | 'pairs' | 'ipairs' | 'setmetatable' | 'rawset' | 'table.unpack' | 'table.insert' | 'table.remove'
 						? A extends `{${string}` ? CallOnTable<Name, A, Arguments, Heap> : BadArgument<Name, 1, 'table', A>
 						: Name extends 'select'
 							? A extends '"#' ? [[CountOf<Tail<Arguments>>], Heap, '']
@@ -290,11 +329,7 @@ type Finding<A, Pattern, From, Arguments, Heap> =
 		: BadArgument<'find', 1, 'string', A>;
 
 type CallOnTable<Name, Table extends string, Arguments, Heap extends string> =
-	Name extends 'ipairs.next'
-		? AddOne<Second<Arguments>> extends infer Position extends string
-			? Index<Table, Position, Heap> extends infer Value ? [Value extends 'nil' ? ['nil'] : [Position, Value], Heap, ''] : never
-			: never
-		: Name extends 'next' ? [Next<Heap, Table, Second<Arguments> & string>, Heap, '']
+	Name extends 'next' ? [Next<Heap, Table, Second<Arguments> & string>, Heap, '']
 		: Name extends 'pairs' ? [[':next', Table, 'nil'], Heap, '']
 		: Name extends 'ipairs' ? [[':ipairs.next', Table, '0'], Heap, '']
 		: Name extends 'table.insert' ? HeapOrError<InsertInto<Heap, Arguments>, []>
@@ -307,7 +342,9 @@ type CallOnTable<Name, Table extends string, Arguments, Heap extends string> =
 						: Metatable extends 'nil' ? [[Table], Heap extends `${infer Before}⟨${Table}^⟩${string}⟨${infer After}` ? `${Before}⟨${After}` : Heap, '']
 						: BadArgument<Name, 2, 'nil or table', Metatable>
 					: never
-				: HeapOrError<SetIndex<Heap, Table, Second<Arguments> & string, Third<Arguments> & string>, [Table]>;
+				: HeapOrError<SetRaw<Heap, Table, Second<Arguments> & string, Third<Arguments> & string>, [Table]>;
 
 /** Parts of the library that call back into the program are written in Lua. They go on the first line, before the program. */
-export type SortSource = 'local function __sort(t, before) for i = 2, #t do local v = t[i] local j = i - 1 if before then while j > 0 and before(v, t[j]) do t[j + 1] = t[j] j = j - 1 end else while j > 0 and v < t[j] do t[j + 1] = t[j] j = j - 1 end end t[j + 1] = v end end ';
+export interface WrittenInLua {
+	'table.sort': 'function table_sort(t, before) for i = 2, #t do local v = t[i] local j = i - 1 if before then while j > 0 and before(v, t[j]) do t[j + 1] = t[j] j = j - 1 end else while j > 0 and v < t[j] do t[j + 1] = t[j] j = j - 1 end end t[j + 1] = v end end ';
+}

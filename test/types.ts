@@ -61,6 +61,8 @@ export type Errors = [
 	Expect<Same<Lua<'global <const> *\nfunction y() end'>, 'error: line 2: attempt to assign to const variable \'y\''>>,
 	Expect<Same<Lua<'global x = 1\nglobal x = 2'>, 'error: line 2: global \'x\' already defined'>>,
 	Expect<Same<Lua<'print(1 / 2)'>, 'error: line 1: \'/\' makes floats, which are not supported'>>,
+	Expect<Same<Lua<'::a::\n::a::'>, 'error: line 2: label \'a\' already defined'>>,
+	Expect<Same<Lua<'print(1)\ngoto nowhere'>, '1\nerror: line 2: no visible label \'nowhere\' for goto'>>,
 	Expect<Same<Lua<'print("‹")'>, 'error: ‹ › ⟨ ⟩ and ¦ cannot be used in a program'>>,
 ];
 

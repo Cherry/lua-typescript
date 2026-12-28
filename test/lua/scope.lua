@@ -19,3 +19,7 @@ print(g)
 local i, t = 1, {}
 i, t[i] = i + 1, 20
 print(i, t[1], t[2])
+
+-- a number that is written like the start of a name
+local keys, w = 1, 40
+print(w // 2, keys)
