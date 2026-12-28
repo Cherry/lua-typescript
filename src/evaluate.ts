@@ -179,6 +179,8 @@ export type Evaluate<Expression, Variables, Heap> =
 					: Operator extends 'not' ? Not<Evaluate<A, Variables, Heap>>
 					: Operator extends '#' ? LengthOf<Evaluate<A, Variables, Heap>, Heap>
 					: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>>
+					// a builtin that the program replaces is itself until then
+					: Operator extends 'builtin' ? Heap extends `${string}⟨:${A & string}⟩${infer Value}⟨${string}` ? Value : A
 					: Evaluate<A, Variables, Heap>
 				: never;
 

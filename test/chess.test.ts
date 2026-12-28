@@ -38,9 +38,9 @@ describe('chess', () => {
 
 	it.each(games.map((game, index) => {
 		return { ...game, index };
-	}))('"$moves" is "$status"', async ({ moves, status, index }) => {
+	}))('"$moves" is "$status"', ({ moves, status, index }) => {
 		const output = textOf(result.types[index]);
 		expect(output.split('\n', 1)[0]).toBe(status);
-		expect(output).toBe(await realLua(`local function main(...)\n${program}\nend\nmain("${moves}")`));
+		expect(output).toBe(realLua(`local function main(...)\n${program}\nend\nmain("${moves}")`));
 	});
 });

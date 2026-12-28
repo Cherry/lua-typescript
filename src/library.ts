@@ -39,12 +39,12 @@ export type PureName =
 export type BuiltinName =
 	| PureName
 	| 'print' | 'io.write' | 'error' | 'assert' | 'pcall' | 'select' | 'next' | 'pairs' | 'ipairs' | 'setmetatable' | 'rawset'
-	| 'string.byte' | 'string.find' | 'table.insert' | 'table.remove' | 'table.unpack' | 'table.pack';
+	| 'string.byte' | 'string.find' | 'table.insert' | 'table.remove' | 'table.unpack' | 'table.pack' | 'table.create';
 
 export type LibraryName = 'math' | 'string' | 'table' | 'io';
 
 export interface Constants {
-	'_VERSION': '"Lua 5.4';
+	'_VERSION': '"Lua 5.5';
 	'math.maxinteger': '7085774586302733229';
 	'math.mininteger': '-8085774586302733229';
 }
@@ -240,7 +240,7 @@ type CountOf<Values, Count = '0'> = Values extends [unknown, ...infer Rest] ? Co
 
 /** The error message keeps its value as it is after `!¦`, and gets the line it happened on otherwise. */
 type Raise<Value extends string, Level> =
-	Level extends '0' ? `!¦${Value}` : Value extends `"${infer Message}` ? `!${Message}` : `!¦${Value}`;
+	Value extends 'nil' ? '!¦"<no error object>' : Level extends '0' ? `!¦${Value}` : Value extends `"${infer Message}` ? `!${Message}` : `!¦${Value}`;
 
 type ValuesOrError<Heap, Values> = Values extends string ? Values : [Values, Heap, ''];
 type HeapOrError<Heap, Values> = Heap extends `!${string}` ? Heap : [Values, Heap, ''];
@@ -265,12 +265,20 @@ export type Call<Name, Arguments, Heap extends string> =
 								? ValuesOrError<Heap, Bytes<Substring<TextOfString<A>, Default<Second<Arguments>, '1'>, Default<Third<Arguments>, Default<Second<Arguments>, '1'>>>>>
 								: Name extends 'assert'
 									? A extends Falsy
-										? Raise<Second<Arguments> extends infer Message extends string ? Message extends 'nil' ? '"assertion failed!' : Message : never, '0'>
+										? Raise<Arguments extends [unknown, infer Message extends string, ...unknown[]] ? Message : '"assertion failed!', '0'>
 										: [Arguments, Heap, '']
 									: Name extends 'string.find'
 										? Finding<A, Second<Arguments>, Third<Arguments>, Arguments, Heap>
+										: Name extends 'table.create' ? Created<A, Heap>
 										: `!${Name & string} is not supported`
 					: NoArguments<Name>;
+
+/** Lua makes room for that many elements, and there is nothing to make room in here. */
+type Created<Size, Heap extends string> =
+	IsInteger<Size> extends true
+		? Size extends `-${string}` ? '!bad argument #1 to \'create\' (out of range)'
+			: NewTable<Heap, []> extends [infer Table, infer Changed] ? [[Table], Changed, ''] : never
+		: BadArgument<'create', 1, 'number', Size>;
 
 type Finding<A, Pattern, From, Arguments, Heap> =
 	[A, Pattern] extends [`"${infer Content}`, `"${infer Wanted}`]

@@ -58,16 +58,23 @@ type IsName<Text> = Text extends Keyword ? false : Text extends `${infer First}$
 
 /**
  * The scope is cells of `‹name›variable`, with the newest first, so the first match is the visible one. The cell `|`
- * is where a function starts and `~` is where a loop does.
+ * is where a function starts and `~` is where a loop does. `!` comes right before a variable that is read-only, `*` is
+ * `global *`, and the variable of a name that was declared as a global starts with `:`.
  */
 type FreshVariable<Scope, Name extends string> =
-	Scope extends `${string}‹${Name}›${infer Outer}‹${string}` ? `${Outer extends `${'=' | '&'}${infer Plain}` ? Plain : Outer}'` : Name;
+	Scope extends `${string}‹${Name}›${infer Outer}‹${string}` ? `${Outer extends `${'=' | '&' | ':'}${infer Plain}` ? Plain : Outer}'` : Name;
 
 /**
  * How a variable is stored: `name` is one of the function's own, `=name` is on the heap and there is only ever one of
  * it, and `&name` holds the number of a box on the heap, because each time around a loop or call makes another.
+ * `!name` declares one that is read-only.
  */
 type Declare<S extends State, Scope extends string, Name extends string> =
+	Name extends `!${infer Plain}`
+		? DeclareVariable<S, Scope, Plain> extends [infer Variable, infer Inner extends string, infer S2] ? [Variable, `‹!›${Inner}`, S2] : never
+		: DeclareVariable<S, Scope, Name>;
+
+type DeclareVariable<S extends State, Scope extends string, Name extends string> =
 	FreshVariable<Scope, Name> extends infer Variable extends string
 		? Variable extends S[5]
 			? Scope extends `${string}‹${'|' | '~'}›${string}`
@@ -83,24 +90,46 @@ type ReadVariable<Variable> =
 
 type Resolve<S extends State, Scope, Name extends string> =
 	Scope extends `${infer Before}‹${Name}›${infer Variable}‹${string}`
-		? Before extends `${string}‹|›${string}`
-			? [ReadVariable<Variable>, WithName<S, `c:${Variable}`>]
-			: [ReadVariable<Variable>, S]
-		: Name extends BuiltinName | LibraryName
-			? `:${Name}` extends S[5]
-				? [['heap', `:${Name}`], S]
-				: [Name extends LibraryName ? ['library', Name] : `:${Name}`, WithName<S, `c::${Name}`>]
-			: Name extends '_VERSION' ? [Constants[Name], S] : [['heap', `:${Name}`], S];
+		? Variable extends `:${string}` ? ResolveGlobal<S, Name>
+			: Before extends `${string}‹|›${string}`
+				? [ReadVariable<Variable>, WithName<S, `c:${Variable}`>]
+				: [ReadVariable<Variable>, S]
+		: NeedsDeclaration<Scope> extends true ? SyntaxError<`variable '${Name}' not declared`, S[0]>
+		: ResolveGlobal<S, Name>;
+
+type ResolveGlobal<S extends State, Name extends string> =
+	Name extends BuiltinName | LibraryName
+		? `:${Name}` extends S[5]
+			? [[Name extends LibraryName ? 'heap' : 'builtin', `:${Name}`], S]
+			: [Name extends LibraryName ? ['library', Name] : `:${Name}`, WithName<S, `c::${Name}`>]
+		: Name extends '_VERSION' ? [Constants[Name], S] : [['heap', `:${Name}`], S];
+
+/** Declaring any global means that the others have to be declared too, unless there is a `global *`. */
+type NeedsDeclaration<Scope> =
+	Scope extends `${string}›:${string}` ? Scope extends `${string}‹*›${string}` ? false : true : false;
+
+type IsReadOnly<Scope, Name extends string> =
+	Scope extends `${infer Before}‹${Name}›${string}` ? IsMarked<Before>
+		: Scope extends `${infer Before}‹*›${string}` ? IsMarked<Before> : false;
+
+type IsMarked<Before> = Before extends `${string}‹!›` ? true : false;
+
+type ReadOnlyError<Name extends string, Rest> = SyntaxError<`attempt to assign to const variable '${Name}'`, Rest>;
 
 /** Stores into a variable that is already there. */
 type Assign<S extends State, Scope, Name extends string, Value, Position> =
 	Scope extends `${string}‹${Name}›${infer Variable}‹${string}`
 		? Variable extends `=${string}` ? Emit<S, 'heap', Variable, Value, 0, Position>
 			: Variable extends `&${infer Boxed}` ? Emit<S, 'box', Boxed, Value, 0, Position>
+			: Variable extends `:${string}` ? AssignGlobal<S, Name, Value, Position>
 			: Value extends ['++', [Variable]]
 				? Emit<WithName<S, `a:${Variable}`>, 'increment', Variable, 0, 0, Position>
 				: Emit<WithName<S, `a:${Variable}`>, 'set', Variable, Value, 0, Position>
-		: Emit<WithName<S, `a::${Name}`>, 'heap', `:${Name}`, Value, 0, Position>;
+		: AssignGlobal<S, Name, Value, Position>;
+
+/** `:print` is the value of the builtin, so what replaces it goes in `::print`. */
+type AssignGlobal<S extends State, Name extends string, Value, Position> =
+	Emit<WithName<S, `a::${Name}`>, 'heap', Name extends BuiltinName ? `::${Name}` : `:${Name}`, Value, 0, Position>;
 
 /** Stores the first value of a variable that `Declare` made. */
 type Initialize<S extends State, Variable, Value, Position> =
@@ -204,7 +233,9 @@ type Suffixed<S extends State, Scope extends string> =
 					: Result
 				: never
 			: IsName<First> extends true
-				? Resolve<WithSource<S, Source>, Scope, First> extends [infer Variable, infer S2 extends State] ? Suffixes<Variable, S2, Scope> : never
+				? Resolve<WithSource<S, Source>, Scope, First> extends infer Found
+					? Found extends [infer Variable, infer S2 extends State] ? Suffixes<Variable, S2, Scope> : Found
+					: never
 				: Unexpected<S[0]>
 		: Token<S[0]>;
 
@@ -400,7 +431,12 @@ type Parameters<S, Names extends string[]> =
 	Token<S> extends [infer Next extends string, infer Source]
 		? Next extends ')' ? [Names, Source]
 			: Next extends '...'
-				? Token<Source> extends [')', infer After] ? [[...Names, '...'], After] : Expected<')', Source>
+				? Token<Source> extends [infer Name extends string, infer After]
+					? Name extends ')' ? [[...Names, '...'], After]
+						: IsName<Name> extends true
+							? Token<After> extends [')', infer Rest] ? [[...Names, '...', `!${Name}`], Rest] : Expected<')', After>
+							: Expected<')', Source>
+					: Token<Source>
 				: IsName<Next> extends true
 					? Token<Source> extends [infer Separator, infer After]
 						? Separator extends ',' ? Parameters<After, [...Names, Next]>
@@ -412,13 +448,17 @@ type Parameters<S, Names extends string[]> =
 /** Parameters arrive as ordinary variables, and move to a box if they need one. */
 type DeclareParameters<S extends State, Scope extends string, Names, Variables extends unknown[] = []> =
 	Names extends ['...'] ? [[...Variables, '...'], `‹...›...${Scope}`, S]
-		: Names extends [infer Name extends string, ...infer Rest]
-			? Declare<S, Scope, Name> extends [infer Variable, infer Inner extends string, infer S2 extends State]
-				? Variable extends `&${infer Boxed}`
-					? DeclareParameters<Emit<S2, 'new box', Boxed, [Boxed], 0, S[0]>, Inner, Rest, [...Variables, Boxed]>
-					: DeclareParameters<S2, Inner, Rest, [...Variables, Variable]>
+		: Names extends ['...', infer Name]
+			? EmitResult<S, 'call', ':table.pack', ['...', [], '...'], S[0]> extends [infer Table, infer S2 extends State]
+				? DeclareLocals<S2, `‹...›...${Scope}`, [Name], [Table], S[0]> extends [infer S3, infer Inner] ? [[...Variables, '...'], Inner, S3] : never
 				: never
-			: [Variables, Scope, S];
+			: Names extends [infer Name extends string, ...infer Rest]
+				? Declare<S, Scope, Name> extends [infer Variable, infer Inner extends string, infer S2 extends State]
+					? Variable extends `&${infer Boxed}`
+						? DeclareParameters<Emit<S2, 'new box', Boxed, [Boxed], 0, S[0]>, Inner, Rest, [...Variables, Boxed]>
+						: DeclareParameters<S2, Inner, Rest, [...Variables, Variable]>
+					: never
+				: [Variables, Scope, S];
 
 type Lambda<S extends State, Scope extends string> =
 	FunctionBody<S, Scope> extends infer Result
@@ -452,6 +492,7 @@ type Statement<First extends string, S extends State, Scope extends string, Befo
 				? LoopScope<Scope> extends true ? [Emit<S, 'break', 0, 0, 0, S[0]>, Scope] : SyntaxError<'break outside a loop', S[0]>
 				: First extends 'goto' ? SyntaxError<'goto is not supported', S[0]> : Unexpected<Before>
 		: First extends ';' ? [S, Scope]
+		: First extends 'global' ? GlobalOrName<S, Scope, Before>
 		: AssignmentOrCall<WithSource<S, Before>, Scope>;
 
 type LoopScope<Scope> = Scope extends `${infer Own}‹|›${string}` ? Own extends `${string}‹~›${string}` ? true : false : Scope extends `${string}‹~›${string}` ? true : false;
@@ -573,7 +614,7 @@ type NumericFor<Name extends string, S extends State, Scope extends string, Posi
 		? Result extends [infer Range, infer S2 extends State]
 			? Token<S2[0]> extends ['do', infer Source]
 				? ForRange<Range> extends [infer From, infer To, infer Step]
-					? Declare<WithSource<S2, Source>, `‹~›${Scope}`, Name> extends [infer Variable extends string, infer Inner extends string, infer S3 extends State]
+					? Declare<WithSource<S2, Source>, `‹~›${Scope}`, `!${Name}`> extends [infer Variable extends string, infer Inner extends string, infer S3 extends State]
 						// a loop variable that needs a box gets a new one each time, so the loop counts in another variable
 						? Nested<S3, Inner> extends infer Loop
 							? Loop extends [infer Body, infer S4 extends State, string]
@@ -608,7 +649,7 @@ type GenericFor<S extends State, Scope extends string> =
 									? DeclareLocals<
 										WithCode<S3, ['call', [Next], [[Table], [Key]], ['...', '%'], S[0], []]>,
 										`‹~›${Outer}`,
-										Names,
+										Names extends [infer Key extends string, ...infer Others] ? [`!${Key}`, ...Others] : never,
 										['...', [], '%'],
 										S[0]
 									> extends [infer S4 extends State, infer Inner extends string]
@@ -636,18 +677,30 @@ type GenericFor<S extends State, Scope extends string> =
 			: Listed
 		: never;
 
-type NameList<S, Names extends string[] = []> =
+/** `Mark` is the `!` of an attribute in front of all of the names. */
+type NameList<S, Mark extends string = '', Names extends string[] = []> =
 	Token<S> extends [infer Name extends string, infer Source]
 		? IsName<Name> extends true
-			? SkipAttribute<Source> extends infer After
-				? Token<After> extends [',', infer Rest] ? NameList<Rest, [...Names, Name]> : [[...Names, Name], After]
+			? Attribute<Source, Mark> extends infer Marked
+				? Marked extends [infer Own extends string, infer After]
+					? Token<After> extends [',', infer Rest] ? NameList<Rest, Mark, [...Names, `${Own}${Name}`]> : [[...Names, `${Own}${Name}`], After]
+					: Marked
 				: never
 			: Expected<'name', S>
 		: Token<S>;
 
-/** `<const>` and `<close>`, which change nothing here. */
-type SkipAttribute<S> =
-	Token<S> extends ['<', infer Source] ? Token<Source> extends [string, infer After] ? Token<After> extends ['>', infer Rest] ? Rest : S : S : S;
+/** `<const>` and `<close>` give `!`, since there is no `__close` that would make them different. */
+type Attribute<S, Mark extends string = ''> =
+	Token<S> extends ['<', infer Source]
+		? Token<Source> extends [infer Name extends string, infer After]
+			? Name extends 'const' | 'close'
+				? Token<After> extends ['>', infer Rest] ? ['!', Rest] : Expected<'>', After>
+				: SyntaxError<`unknown attribute '${Name}'`, Source>
+			: Token<Source>
+		: [Mark, S];
+
+type AttributeAndNames<S> =
+	Attribute<S> extends infer Marked ? Marked extends [infer Mark extends string, infer Source] ? NameList<Source, Mark> : Marked : never;
 
 type Local<S extends State, Scope extends string> =
 	Token<S[0]> extends ['function', infer Source]
@@ -658,7 +711,7 @@ type Local<S extends State, Scope extends string> =
 					: never
 				: never
 			: Token<Source>
-		: NameList<S[0]> extends infer Listed
+		: AttributeAndNames<S[0]> extends infer Listed
 			? Listed extends [infer Names, infer Source]
 				? Token<Source> extends ['=', infer After]
 					? ExpressionList<WithSource<S, After>, Scope> extends infer Result
@@ -667,6 +720,66 @@ type Local<S extends State, Scope extends string> =
 					: DeclareLocals<WithSource<S, Source>, Scope, Names, [], S[0]>
 				: Listed
 			: never;
+
+/** `global` is only a keyword in front of a declaration, so programs that use it as a name still work. */
+type GlobalOrName<S extends State, Scope extends string, Before> =
+	Token<S[0]> extends [infer Next extends string, infer Source]
+		? Next extends 'function' ? GlobalFunction<WithSource<S, Source>, Scope>
+			: Next extends '<' | '*' ? Global<S, Scope>
+			: IsName<Next> extends true ? Global<S, Scope>
+			: AssignmentOrCall<WithSource<S, Before>, Scope>
+		: Token<S[0]>;
+
+type Global<S extends State, Scope extends string> =
+	Attribute<S[0]> extends infer Marked
+		? Marked extends [infer Mark extends string, infer Source]
+			? Token<Source> extends ['*', infer After]
+				? [WithSource<S, After>, `${Mark extends '!' ? '‹!›' : ''}‹*›${Scope}`]
+				: NameList<Source, Mark> extends infer Listed
+					? Listed extends [infer Names, infer Rest]
+						? Token<Rest> extends ['=', infer After]
+							? ExpressionList<WithSource<S, After>, Scope> extends infer Result
+								? Result extends [infer Values, infer S2 extends State]
+									? AssignAll<PlainNames<Names>, Values, CheckUndefined<S2, Names, S[0]>, DeclareGlobals<Scope, Names>, S[0]>
+									: Result
+								: never
+							: [WithSource<S, Rest>, DeclareGlobals<Scope, Names>]
+						: Listed
+					: never
+			: Marked
+		: never;
+
+type GlobalFunction<S extends State, Scope extends string> =
+	Token<S[0]> extends [infer Name extends string, infer Source]
+		? DeclareGlobals<Scope, [Name]> extends infer Inner extends string
+			? FunctionBody<WithSource<S, Source>, Inner> extends infer Result
+				? Result extends [infer Id, infer S2 extends State]
+					? [Assign<Emit<CheckUndefined<S2, [Name], S[0]>, 'function', Id, 0, '%', S[0]>, Inner, Name, ['%'], S[0]>, Inner]
+					: Result
+				: never
+			: never
+		: Token<S[0]>;
+
+type DeclareGlobals<Scope extends string, Names> =
+	Names extends [infer Marked extends string, ...infer Rest]
+		? Marked extends `!${infer Name}`
+			? DeclareGlobals<`‹!›‹${Name}›:${FreshVariable<Scope, Name>}${Scope}`, Rest>
+			: DeclareGlobals<`‹${Marked}›:${FreshVariable<Scope, Marked>}${Scope}`, Rest>
+		: Scope;
+
+type PlainNames<Names> = { [Position in keyof Names]: Names[Position] extends `!${infer Name}` ? Name : Names[Position] };
+
+/** A declaration with a value is an error at runtime when the global already has one. */
+type CheckUndefined<S extends State, Names, Position> =
+	PlainNames<Names> extends [infer Name extends string, ...infer Rest]
+		? ResolveGlobal<S, Name> extends [infer Value, infer S2 extends State]
+			? CheckUndefined<
+				Emit<S2, 'if', ['==', Value, 'nil'], ['call', ':error', [`"global '${Name}' already defined`], 0, Position, []], [], Position>,
+				Rest,
+				Position
+			>
+			: never
+		: S;
 
 /** A function that uses its own name finds itself, because its variable is set before the others are captured. */
 type StoreFunction<S extends State, Variable extends string, Id, Position> =
@@ -700,7 +813,11 @@ type FunctionStatement<S extends State, Scope extends string> =
 	Token<S[0]> extends [infer Name extends string, infer Source extends string]
 		? IsName<Name> extends true
 			? Token<Source> extends ['.' | ':', unknown]
-				? Resolve<WithSource<S, Source>, Scope, Name> extends [infer Target, infer S2 extends State] ? FunctionField<Target, S2, Scope, S[0]> : never
+				? Resolve<WithSource<S, Source>, Scope, Name> extends infer Found
+					? Found extends [infer Target, infer S2 extends State] ? FunctionField<Target, S2, Scope, S[0]> : Found
+					: never
+				: Resolve<S, Scope, Name> extends infer Undeclared extends SyntaxError<string, unknown> ? Undeclared
+				: IsReadOnly<Scope, Name> extends true ? ReadOnlyError<Name, S[0]>
 				: FunctionBody<WithSource<S, Source>, Scope> extends infer Result
 					? Result extends [infer Id, infer S2 extends State] ? [Assign<Emit<S2, 'function', Id, 0, '%', S[0]>, Scope, Name, ['%'], S[0]>, Scope] : Result
 					: never
@@ -725,7 +842,7 @@ type AssignmentOrCall<S extends State, Scope extends string> =
 		? Result extends [infer Target, infer S2 extends State]
 			? Token<S2[0]> extends [infer Next, infer Source]
 				? Next extends '=' | ','
-					? Targets<S2, Scope, [TargetOf<S[0], Target>]> extends infer Listed
+					? Targets<S2, Scope, [TargetOf<S[0], Target, Scope>]> extends infer Listed
 						? Listed extends [infer All, infer S3 extends State]
 							? ExpressionList<S3, Scope> extends infer List
 								? List extends [infer Values, infer S4 extends State] ? AssignAll<All, Values, S4, Scope, S[0]> : List
@@ -738,12 +855,14 @@ type AssignmentOrCall<S extends State, Scope extends string> =
 		: never;
 
 /** Something to assign to: a table and a key, or the name of a variable. */
-type TargetOf<Before, Target> =
+type TargetOf<Before, Target, Scope> =
 	Target extends ['.', infer Table, infer Key] ? ['.', Table, Key]
-		: Target extends ['heap' | 'box', string] | [string] | `:${string}` | ['library', string]
-			? Token<Before> extends [infer Variable extends string, unknown]
-				? Target extends [`%${string}`] ? SyntaxError<'cannot assign to this', Before>
-					: IsName<Variable> extends true ? Variable : SyntaxError<'cannot assign to this', Before>
+		: Target extends ['heap' | 'builtin' | 'box', string] | [string] | `:${string}` | ['library', string]
+			? Token<Before> extends [infer Variable extends string, infer After]
+				? Target extends [`%${string}`] ? SyntaxError<'cannot assign to this', After>
+					: IsName<Variable> extends true
+						? IsReadOnly<Scope, Variable> extends true ? ReadOnlyError<Variable, After> : Variable
+						: SyntaxError<'cannot assign to this', After>
 				: never
 			: SyntaxError<'cannot assign to this', Before>;
 
@@ -753,7 +872,7 @@ type Targets<S extends State, Scope extends string, All extends unknown[]> =
 			: Next extends '=' ? [All, WithSource<S, Source>]
 			: Next extends ','
 				? Suffixed<WithSource<S, Source>, Scope> extends infer Result
-					? Result extends [infer Target, infer S2 extends State] ? Targets<S2, Scope, [...All, TargetOf<Source, Target>]> : Result
+					? Result extends [infer Target, infer S2 extends State] ? Targets<S2, Scope, [...All, TargetOf<Source, Target, Scope>]> : Result
 					: never
 				: Expected<'=', S[0]>
 		: Token<S[0]>;

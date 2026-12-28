@@ -32,8 +32,8 @@ describe.concurrent.each(suites)('$compiler runs $directory', ({ compiler, progr
 
 	it.each(programs.map((program, index) => {
 		return { ...program, index };
-	}))('$name prints what real Lua prints', async ({ source, index }) => {
-		expect(textOf(result.types[index])).toBe(await realLua(source));
+	}))('$name prints what real Lua prints', ({ source, index }) => {
+		expect(textOf(result.types[index])).toBe(realLua(source));
 	});
 
 	it('has no other errors', () => {

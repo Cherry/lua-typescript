@@ -22,7 +22,7 @@ type Greeting = Lua<`
 // "1: hello, types\n2: hello, tables\n3: hello, you"
 ```
 
-It has closures, metatables, varargs, multiple results, proper tail calls, `pcall`, `table.sort` with your own comparison and errors with line numbers. Its output is tested against the official Lua 5.4, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
+It has closures, metatables, varargs, multiple results, proper tail calls, `pcall`, `table.sort` with your own comparison and errors with line numbers. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
 
 Please do not use this in production.
 
@@ -143,16 +143,16 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 
 | Program | Instantiations | tsc 6 | tsc 7 | tsrs | tsc-lua |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| (nothing) | 39,598 | 0.50 s | 0.05 s | 0.02 s | 0.47 s |
-| brainfuck | 386,633 | 1.15 s | 0.17 s | 0.07 s | 1.61 s |
-| factorial | 1,005,142 | 1.40 s | 0.29 s | 0.13 s | 2.40 s |
-| fizzbuzz | 97,039 | 0.63 s | 0.06 s | 0.03 s | 0.47 s |
-| hanoi | 155,609 | 0.73 s | 0.08 s | 0.03 s | 0.66 s |
-| life | 2,155,643 | 3.48 s | 0.88 s | 0.39 s | 6.97 s |
-| mandelbrot | 3,552,612 | 4.76 s | 1.31 s | 0.54 s | 10.57 s |
-| maze | 885,660 | 1.89 s | 0.39 s | 0.17 s | 3.28 s |
-| primes | 274,010 | 0.91 s | 0.13 s | 0.05 s | 1.00 s |
-| queens | 678,941 | 1.57 s | 0.31 s | 0.14 s | 2.36 s |
+| (nothing) | 41,105 | 0.52 s | 0.05 s | 0.02 s | 0.41 s |
+| brainfuck | 389,030 | 1.26 s | 0.19 s | 0.07 s | 1.54 s |
+| factorial | 1,006,751 | 1.42 s | 0.29 s | 0.12 s | 2.49 s |
+| fizzbuzz | 98,565 | 0.67 s | 0.06 s | 0.02 s | 0.50 s |
+| hanoi | 157,580 | 0.75 s | 0.08 s | 0.03 s | 0.68 s |
+| life | 2,158,955 | 3.61 s | 0.90 s | 0.40 s | 7.54 s |
+| mandelbrot | 3,555,009 | 4.57 s | 1.26 s | 0.56 s | 11.23 s |
+| maze | 888,816 | 1.67 s | 0.38 s | 0.17 s | 3.23 s |
+| primes | 275,808 | 0.93 s | 0.14 s | 0.05 s | 1.08 s |
+| queens | 681,014 | 1.66 s | 0.31 s | 0.14 s | 2.32 s |
 
 `node --run bench` measures it on yours.
 
@@ -162,6 +162,8 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 - `string.find` only looks for plain text, and there are no other functions that take patterns.
 - `__index` has to be a table, and there are no other metamethods.
 - There is no `goto`, no bitwise operators, no hexadecimal literals, no coroutines and no `require`.
+- `...` keeps the values from the call when a function changes the table of a named vararg (`...t`).
+- `<close>` is the same as `<const>`, since there is no `__close`.
 - `string.format` knows `%d`, `%i`, `%s` and `%%`, with widths.
 - `#` counts characters where Lua counts bytes.
 - The characters `‹ › ⟨ ⟩ ¦` cannot be in a program, because the interpreter uses them for its memory.

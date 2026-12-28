@@ -12,7 +12,7 @@ total = 100
 add(1)
 print(total)
 local fs = {}
-for i = 1, 3 do fs[i] = function() i = i + 10 return i end end
+for i = 1, 3 do local i = i fs[i] = function() i = i + 10 return i end end
 print(fs[1](), fs[1](), fs[2](), fs[3]())
 local gs = {}
 for i = 1, 3 do local j = i * 2 gs[i] = function() j = j + 1 return j end end

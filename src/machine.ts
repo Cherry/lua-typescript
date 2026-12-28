@@ -263,7 +263,7 @@ type StartFor<Name, Range, Body, Next, Position, Variables extends string, Loops
 		: never;
 
 type NameOf<Expression> =
-	Expression extends ['heap', `:${infer Name}`] ? ` (global '${Name}')`
+	Expression extends ['heap' | 'builtin', `:${infer Name}`] ? ` (global '${Name}')`
 		: Expression extends ['.', unknown, `"${infer Name}`] ? ` (field '${Name}')`
 		: Expression extends [infer Name extends string] ? Name extends `%${string}` ? '' : ` (local '${Name}')` : '';
 

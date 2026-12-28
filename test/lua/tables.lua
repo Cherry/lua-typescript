@@ -40,3 +40,7 @@ print(#t)
 local key = {}
 t[key] = "by table" t[true] = "by boolean"
 print(t[key], t[true], t[false])
+local created = table.create(3)
+print(#created, created[1])
+created[1] = "x"
+print(#created, created[1], #table.create(2, 2))
