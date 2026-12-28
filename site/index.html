@@ -141,7 +141,7 @@
 	<section id="lua" class="cream">
 		<div class="wrap">
 			<h2>The blank cartridge</h2>
-			<p>Write some Lua. Closures, metatables, varargs, <code>pcall</code> and proper tail calls all work. Floats do not, and neither do Lua patterns.</p>
+			<p>Write some Lua. Closures, metatables, coroutines, <code>goto</code>, varargs, <code>pcall</code> and proper tail calls all work. Floats do not, and neither do Lua patterns.</p>
 			<div class="chips">
 				<button type="button" data-program="fizzbuzz">FizzBuzz</button>
 				<button type="button" data-program="queens">Eight queens</button>
@@ -203,7 +203,7 @@ false	even errors work</pre>
 				<li>brainfuck.lua, an interpreter in Lua</li>
 				<li>Hello!</li>
 			</ol>
-			<p>It prints Hello! after about 1.5 seconds and 389,030 type instantiations.</p>
+			<p>It prints Hello! after about 1.4 seconds and 297,002 type instantiations.</p>
 		</div>
 	</section>
 
@@ -211,13 +211,13 @@ false	even errors work</pre>
 		<div class="wrap split">
 			<div>
 				<h2>Loading times</h2>
-				<p>Seconds to check the Opera Game: 17 moves, a mate and three million type instantiations.</p>
+				<p>Seconds to check the Opera Game: 17 moves, a mate and 1.7 million type instantiations.</p>
 			</div>
 			<dl class="bars">
-				<div><dt>tsrs</dt><dd style="--share: 6.4%">0.8 s</dd></div>
-				<div><dt>tsc 7</dt><dd style="--share: 12.6%">1.5 s</dd></div>
-				<div><dt>tsc 6</dt><dd style="--share: 52.3%">6.3 s</dd></div>
-				<div class="slowest"><dt>tsc-lua</dt><dd style="--share: 100%">12.0 s</dd></div>
+				<div><dt>tsrs</dt><dd style="--share: 5.8%">0.4 s</dd></div>
+				<div><dt>tsc 7</dt><dd style="--share: 13.5%">0.9 s</dd></div>
+				<div><dt>tsc 6</dt><dd style="--share: 53%">3.4 s</dd></div>
+				<div class="slowest"><dt>tsc-lua</dt><dd style="--share: 100%">6.4 s</dd></div>
 			</dl>
 		</div>
 	</section>
