@@ -105,7 +105,7 @@ export type ToNumber<Value, Base = 'A'> =
 
 type Characters<Values, Result extends string = '"'> =
 	Values extends [infer Code, ...infer Rest]
-		? Code extends keyof CharOf ? Characters<Rest, `${Result}${CharOf[Code]}`> : BadArgument<'char', 1, 'printable character', Code>
+		? Code extends keyof CharOf ? Characters<Rest, `${Result}${CharOf[Code]}`> : BadArgument<'char', 1, 'ASCII character', Code>
 		: Result;
 
 type Texts<Values, Heap, Result extends unknown[] = []> =
@@ -261,6 +261,11 @@ type Unpacked<Table extends string, From extends string, To, Heap, Values extend
 	Compare<From, To> extends '>' ? Values
 		: Unpacked<Table, AddOne<From> & string, To, Heap, [...Values, ReadHeap<Heap, `${Table}.${From}`>]>;
 
+/** Read the current count and raw entries each time a named vararg is expanded. */
+type Varargs<Table extends string, Heap, Count = ReadHeap<Heap, `${Table}."n`>> =
+	Count extends NotANumber | `-${string}` ? '!vararg table has no proper \'n\''
+		: [Unpacked<Table, '1', Count, Heap>, Heap, ''];
+
 type Select<Values, Position> =
 	Position extends '1' ? Values : Values extends [unknown, ...infer Rest] ? Select<Rest, SubtractOne<Position>> : [];
 
@@ -297,6 +302,7 @@ export type Call<Name, Arguments, Heap extends string> =
 				: Arguments extends [infer A extends string, ...unknown[]]
 					? Name extends 'next' | 'pairs' | 'ipairs' | 'setmetatable' | 'rawset' | 'table.unpack' | 'table.insert' | 'table.remove'
 						? A extends `{${string}` ? CallOnTable<Name, A, Arguments, Heap> : BadArgument<Name, 1, 'table', A>
+						: Name extends '...' ? Varargs<A, Heap>
 						: Name extends 'select'
 							? A extends '"#' ? [[CountOf<Tail<Arguments>>], Heap, '']
 								: IsInteger<A> extends true ? ValuesOrError<Heap, Selected<Tail<Arguments>, A>> : BadArgument<Name, 1, 'number', A>

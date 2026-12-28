@@ -46,3 +46,13 @@ repeat
 	::out::
 until true
 print((function() goto over do return 1 end ::over:: return 2 end)())
+
+-- Trailing labels are outside the scope of locals in this block.
+do goto finish local skipped = 1 ::finish:: ; ::also:: ; end
+for i = 1, 3 do
+	if i == 1 then goto next end
+	local n = i * 10
+	print(n)
+	::next::
+end
+if true then goto same ::same:: print("then") else ::same:: print("else") end
