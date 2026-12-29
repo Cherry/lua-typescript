@@ -26,6 +26,11 @@ const suites = compilerNames.flatMap(compiler => Object.entries(directories).fla
 	});
 }));
 
+/** Whether real Lua prints `nan` or `-nan` depends on the processor. */
+function withoutNanSign(text: string): string {
+	return text.replaceAll('-nan', 'nan');
+}
+
 describe.concurrent.each(suites)('$compiler runs $directory, part $part', ({ compiler, programs }) => {
 	let result: Check;
 	beforeAll(async () => {
@@ -35,7 +40,7 @@ describe.concurrent.each(suites)('$compiler runs $directory, part $part', ({ com
 	it.each(programs.map((program, index) => {
 		return { ...program, index };
 	}))('$name prints what real Lua prints', ({ source, index }) => {
-		expect(textOf(result.types[index])).toBe(realLua(source));
+		expect(withoutNanSign(textOf(result.types[index]))).toBe(withoutNanSign(realLua(source)));
 	});
 
 	it('has no other errors', () => {
