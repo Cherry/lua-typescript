@@ -4,8 +4,9 @@
  */
 import type { Evaluate, Falsy, TypeOf } from './evaluate.ts';
 import type { ReadHeap } from './memory.ts';
+import type { FailingIn } from './names.ts';
 
-interface Events {
+export interface Events {
 	'+': '__add';
 	'-': '__sub';
 	'*': '__mul';
@@ -28,37 +29,29 @@ interface Events {
 	'#': '__len';
 }
 
-/** A field of a table's metatable, or nil. */
+/** Where the metatable of a value is on the heap. All values of the same type have the same one, except for tables. */
+export type MetatableCell<Value> = Value extends `{${string}` ? `${Value}^` : `${TypeOf<Value>}^`;
+
+/** Strings have one from the start. */
+export type ReadMetatable<Value, Heap> =
+	ReadHeap<Heap, MetatableCell<Value>> extends infer Metatable ? [Metatable, Value] extends ['nil', `"${string}`] ? '{text' : Metatable : never;
+
+/** A field of the metatable of a value, or nil. */
 export type HandlerOf<Value, Event extends string, Heap> =
-	Value extends `{${string}`
-		? Heap extends `${string}⟨${Value}^⟩${infer Metatable}⟨${string}` ? ReadHeap<Heap, `${Metatable}."${Event}`> : 'nil'
+	Heap extends `${string}."${Event}⟩${string}`
+		? Heap extends `${string}⟨${MetatableCell<Value>}⟩${infer Metatable}⟨${string}` ? ReadHeap<Heap, `${Metatable}."${Event}`>
+			: Value extends `"${string}` ? ReadHeap<Heap, `{text."${Event}`> : 'nil'
 		: 'nil';
 
-type IsError<Expression, Variables, Heap> = Evaluate<Expression, Variables, Heap> extends `!${string}` ? true : false;
-
-/**
- * The innermost part of an expression that fails, or of a list or pairs of them, as `[part, function, arguments]`. That
- * is the first one that Lua would get to, since everything before it has a value.
- */
-export type FindNode<Expression, Variables, Heap> =
-	Expression extends [infer Operator extends string, infer A, infer B]
-		? Operator extends 'memo' ? FindNode<A, Variables, Heap>
-			: Operator extends 'pure' ? FindPure<A, B, Variables, Heap>
-			: Operator extends keyof Events | '.' | 'and' | 'or' | 'not' | 'only'
-				? IsError<A, Variables, Heap> extends true ? FindNode<A, Variables, Heap>
-					: B extends 0 ? FindHere<Expression, Operator, Evaluate<A, Variables, Heap>, Evaluate<A, Variables, Heap>, Heap>
-					: IsError<B, Variables, Heap> extends true
-						? Operator extends 'and' | 'or'
-							? (Evaluate<A, Variables, Heap> extends Falsy ? 'or' : 'and') extends Operator ? FindNode<B, Variables, Heap> : 'none'
-							: FindNode<B, Variables, Heap>
-						: FindHere<Expression, Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-				: FindInList<Expression, Variables, Heap>
-		: FindInList<Expression, Variables, Heap>;
-
-type FindInList<List, Variables, Heap> =
-	List extends [infer First, ...infer Rest]
-		? FindNode<First, Variables, Heap> extends infer Found ? Found extends unknown[] ? Found : FindInList<Rest, Variables, Heap> : never
-		: 'none';
+/** What to call for the part of an instruction that fails, as `[part, function, arguments]`. */
+export type FindNode<Code, Variables, Heap> =
+	FailingIn<Code, Variables, Heap> extends infer Node
+		? Node extends [infer Operator, infer A, infer B]
+			? Operator extends 'pure' ? A extends 'tostring' | 'string.format' ? FindTextArgument<B, Variables, Heap> : 'none'
+				: Evaluate<A, Variables, Heap> extends infer Left
+					? FindHere<Node, Operator, Left, B extends 0 ? Left : Evaluate<B, Variables, Heap>, Heap> : never
+			: Node extends `⟨{0.${infer Key}⟩` ? FindIndex<Node, '{0', Key, Heap> : 'none'
+		: never;
 
 type FindHere<Expression, Operator, A, B, Heap> =
 	Operator extends '.' ? FindIndex<Expression, A, B, Heap>
@@ -76,14 +69,6 @@ type FindIndex<Expression, Table, Key, Heap> =
 		? Handler extends 'nil' ? 'none'
 			: TypeOf<Handler> extends 'function' ? [Expression, Handler, [Table, Key]]
 			: FindIndex<Expression, Handler, Key, Heap>
-		: never;
-
-type FindPure<Name, Arguments, Variables, Heap> =
-	FindInList<Arguments, Variables, Heap> extends infer Found
-		? Found extends unknown[] ? Found
-			: Name extends 'tostring' | 'string.format'
-				? FindTextArgument<Arguments, Variables, Heap>
-				: 'none'
 		: never;
 
 type FindTextArgument<Arguments, Variables, Heap> =
@@ -106,7 +91,7 @@ export type FindHandler<Name, Values, Heap> =
 		? Heap extends `${string}."${Name extends 'pairs' ? '__pairs' : '__tostring'}⟩${string}`
 			? Name extends 'pairs'
 				? Values extends [infer Table, ...unknown[]]
-					? HandlerOf<Table, '__pairs', Heap> extends infer Handler ? Handler extends 'nil' ? 'none' : [Handler, [Table], ['return', '', '‹*›', 0, 0, 0]] : never
+					? HandlerOf<Table, '__pairs', Heap> extends infer Handler ? Handler extends 'nil' ? 'none' : [Handler, [Table], ['returns', '', [['item', '‹*›', '0'], ['item', '‹*›', '1'], ['item', '‹*›', '2'], ['item', '‹*›', '3']], 0, 0, 0]] : never
 					: 'none'
 				: FindText<Values, Heap> extends [infer Value, infer Handler]
 					? [Handler, [Value], ['tail call', '', `:${Name}`, 0, ReplaceValue<Values, Value>, 0]]

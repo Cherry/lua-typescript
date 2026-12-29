@@ -3,14 +3,17 @@ import type {
 	Add,
 	AddOne,
 	Compare,
-	FromText,
 	Increment,
 	Subtract,
 	SubtractOne,
 } from './integers.ts';
-import type { Ascii } from './tables.ts';
+import type { AllBytes } from './tables.ts';
 
-type Decimal = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+/**
+ * Text after text. The compiler works out what a conditional type in a template can be when it checks that template, which
+ * can take long, but not when it comes from a parameter. This costs programs nothing.
+ */
+export type Glue<A, B, C = '', D = ''> = `${A & string}${B & string}${C & string}${D & string}`;
 
 /** Counts ten characters at a time. */
 export type Length<S, Count = '0'> =
@@ -23,7 +26,7 @@ type Remaining<S, Count> =
 		: S extends `${string}${infer Rest}` ? Remaining<Rest, Increment<Count>> : Count;
 
 /** The text without its first characters. */
-type Drop<S, Count> =
+export type Drop<S, Count> =
 	Count extends '0' ? S
 		: Count extends '1' ? S extends `${string}${infer Rest}` ? Rest : ''
 		: Count extends '2' ? S extends `${string}${string}${infer Rest}` ? Rest : ''
@@ -34,7 +37,7 @@ type Drop<S, Count> =
 			? S extends `${string}${string}${string}${string}${string}${string}${infer Rest}` ? Drop<Rest, Subtract<Count, '6'>> : ''
 			: S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Drop<Rest, Subtract<Count, 'A'>> : '';
 
-type Take<S, Count> = Drop<S, Count> extends infer Rest extends string ? S extends `${infer Start}${Rest}` ? Start : never : never;
+export type Take<S, Count> = Drop<S, Count> extends infer Rest extends string ? S extends `${infer Start}${Rest}` ? Start : never : never;
 
 /** A position from the end becomes one from the start. */
 type FromStart<S, Position> = Position extends `-${string}` ? Add<Increment<Length<S>>, Position> : Position;
@@ -67,7 +70,7 @@ export type TextCompare<A, B> =
 		: A extends `${infer CharA}${infer RestA}`
 			? B extends `${infer CharB}${infer RestB}`
 				? CharA extends CharB ? TextCompare<RestA, RestB>
-					: Ascii extends `${string}${CharA}${string}${CharB}${string}` ? '<' : '>'
+					: AllBytes extends `${string}${CharA}${string}${CharB}${string}` ? '<' : '>'
 				: '>'
 			: '<';
 
@@ -82,38 +85,8 @@ export type Find<S, Text extends string, From> =
 				: never
 			: ['nil'];
 
-type PadLeft<S extends string, Width, Fill extends string> =
-	Subtract<Width, Length<S>> extends infer Missing ? Missing extends `-${string}` ? S : Repeat<Fill, Missing> extends infer Filling extends string ? `${Filling}${S}` : never : never;
+export type PadStart<S, Width, Fill extends string> = S extends string ? Glue<Padding<Subtract<Width, Length<S>>, Fill>, S> : never;
 
-type PadRight<S extends string, Width> =
-	Subtract<Width, Length<S>> extends infer Missing ? Missing extends `-${string}` ? S : Repeat<' ', Missing> extends infer Filling extends string ? `${S}${Filling}` : never : never;
+export type PadEnd<S, Width, Fill extends string> = S extends string ? Glue<S, Padding<Subtract<Width, Length<S>>, Fill>> : never;
 
-/** Zeros go between the sign and the digits. */
-type PadZeros<S extends string, Width> =
-	S extends `-${infer Digits}`
-		? PadLeft<Digits, SubtractOne<Width>, '0'> extends infer Padded extends string ? `-${Padded}` : never
-		: PadLeft<S, Width, '0'>;
-
-type Pad<S extends string, Flags> =
-	Flags extends '' ? S
-		: Flags extends `-${infer Width}` ? PadRight<S, FromText<Width>>
-		: Flags extends `0${infer Width}` ? PadZeros<S, FromText<Width>>
-		: PadLeft<S, FromText<Flags>, ' '>;
-
-type FormatFlags<S, Flags extends string = ''> =
-	S extends `${infer Char}${infer Rest}` ? Char extends Decimal | '-' ? FormatFlags<Rest, `${Flags}${Char}`> : [Flags, Char, Rest] : never;
-
-/** `Texts` are the arguments after `tostring`. */
-export type Format<S, Texts, Result extends string = ''> =
-	S extends `${infer Before}%${infer After}`
-		? After extends `%${infer Rest}`
-			? Format<Rest, Texts, `${Result}${Before}%`>
-			: FormatFlags<After> extends [infer Flags, infer Kind, infer Rest]
-				? Kind extends 'd' | 'i' | 's'
-					? Texts extends [infer Text extends string, ...infer Others]
-						? [Kind, Text] extends ['s', string] | ['d' | 'i', `${bigint}`] ? Pad<Text, Flags> extends infer Padded extends string ? Format<Rest, Others, `${Result}${Before}${Padded}`> : never
-							: '!bad argument to \'format\' (number expected)'
-						: '!bad argument to \'format\' (no value)'
-					: `!invalid conversion '%${Kind & string}' to 'format'`
-				: '!invalid conversion \'%\' to \'format\''
-		: `"${Result}${S & string}`;
+type Padding<Missing, Fill extends string> = Missing extends `-${string}` ? '' : Repeat<Fill, Missing>;

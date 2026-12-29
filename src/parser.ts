@@ -16,44 +16,45 @@
  *
  * The scope has `‹name›=variable¦` for each name, with the newest first, so the first match is the visible one. There
  * is a `!` in front of read-only ones. `|5|` is where function 5 starts, `~5~` where loop 5 does, `^` stands for a
- * declared global and `*` for `global *`.
+ * declared global and `*` for `global *`. A `&` is in front of what has to be closed at the end of its block. After the
+ * `||` at the end are the libraries that the program needs as tables.
  *
- * What an expression gives is `[value, tokens, code, state]`. Errors are a tuple of 3, and pass through.
+ * What an expression gives is `[value, tokens, code, state]`. Errors have a `!` in front, and pass through.
  */
-import type { Less, NotANumber } from './evaluate.ts';
+import type { Less, NotAnInteger } from './evaluate.ts';
 import type { Empty, Fuel, SmallTank } from './fuel.ts';
-import type { Increment, ToText } from './integers.ts';
+import type { Increment } from './integers.ts';
 import type {
 	BuiltinName,
+	BuiltinValue,
 	Constants,
 	LibraryName,
+	LibraryUses,
 	PureName,
 	QuickName,
-	WrittenInLua,
 } from './library.ts';
+import type { HintOf } from './names.ts';
 import type { Fold, Optimize } from './optimize.ts';
+import type { Glue } from './strings.ts';
+import type { SyntaxError } from './syntax.ts';
 
 export type State = [names: string, count: string, blocks: unknown, label: string];
 
-export type SyntaxError<Message extends string, Tokens> = ['!', Message, Tokens];
+type Expected<Wanted extends string, T> = SyntaxError<`${Wanted} expected near `, T>;
+type Unexpected<T> = SyntaxError<'unexpected symbol near ', T>;
 
-type Shown<Token> =
-	Token extends '$' ? '<eof>'
-		: Token extends `‹${infer Name}›` ? `'${Name}'`
-		: Token extends `"${infer Content}` ? `'${Content}'`
-		: Token extends `#${infer Digits}` ? Digits extends '' ? '\'#\'' : `'${ToText<Digits>}'`
-		: `'${Token & string}'`;
-
-type Expected<Wanted extends string, T> =
-	T extends `!${infer Message}¦${string}` ? SyntaxError<Message, T>
-		: T extends `${infer Token}¦${string}` ? SyntaxError<`'${Wanted}' expected near ${Shown<Token>}`, T> : never;
-
-type Unexpected<T> =
-	T extends `!${infer Message}¦${string}` ? SyntaxError<Message, T>
-		: T extends `${infer Token}¦${string}` ? SyntaxError<`unexpected symbol near ${Shown<Token>}`, T> : never;
+/** For what ends something that started further up. */
+type Unclosed<Wanted extends string, T> = SyntaxError<`'${Wanted}' expected (to close) near `, T>;
 
 /** For when a result was not followed by what had to come next. */
-type ExpectedAfter<Result, Wanted extends string> = Result extends [unknown, infer T, unknown, unknown] ? Expected<Wanted, T> : Result;
+type ExpectedAfter<Result, Wanted extends string> = Result extends AnyError ? Result : Result extends [unknown, infer T, unknown, unknown] ? Expected<Wanted, T> : never;
+type UnclosedAfter<Result> = Result extends AnyError ? Result : Result extends [unknown, infer T, unknown, unknown] ? Unclosed<')', T> : never;
+
+/** For a statement that cannot be the last one of its block. */
+type ExpectedEnd<Stack, T> =
+	Stack extends ['function', ''] ? Expected<'<eof>', T> : Unclosed<Stack extends ['repeat', ...unknown[]] ? 'until' : 'end', T>;
+
+type AnyError = SyntaxError<string, unknown, unknown>;
 
 /** Everything that is not known until the program runs. */
 type Dynamic = `‹${string}` | `⟨${string}` | unknown[];
@@ -70,14 +71,23 @@ type Unused<Scope, Variable extends string> =
 /** A name that is not in the scope. Declaring any global means that the others have to be declared too. */
 type Global<Scope, Name, T> =
 	Scope extends `${string}^${string}`
-		? Scope extends `${string}*${string}` ? GlobalValue<Name> : SyntaxError<`variable '${Name & string}' not declared`, T>
-		: GlobalValue<Name>;
+		? Scope extends `${string}*${string}` ? GlobalValue<Name, Scope>
+			: Name extends '_ENV' ? '{0' : SyntaxError<`variable '${Name & string}' not declared`, T>
+		: GlobalValue<Name, Scope>;
 
-type GlobalValue<Name> =
-	Name extends BuiltinName | LibraryName ? `:${Name}` : Name extends keyof Constants ? Constants[Name] : `⟨:${Name & string}⟩`;
+type GlobalValue<Name, Scope> =
+	Name extends BuiltinName | LibraryName | '_VERSION' | '_G' | '_ENV'
+		? Name extends '_ENV' ? '{0'
+			: Scope extends `${string}||_G` ? `⟨{0."${Name}⟩`
+			: Name extends LibraryName ? Scope extends `${string}||${string}+${Name}${string}` ? `{${Name}` : `:${Name}`
+			: BuiltinValue<Name>
+		: `⟨{0."${Name & string}⟩`;
+
+/** Whether a global is a field of a local variable called `_ENV`. */
+type HasEnvironment<Scope, Variable> = Variable extends `⟨${string}` ? Scope extends `${string}‹_ENV›=${string}` ? true : false : false;
 
 /** The same for a declaration, which does not have to be in the scope. Builtins that the program replaces are, and are not constants. */
-type DeclaredGlobal<Scope, Name extends string> = Scope extends `${string}‹${Name}›=⟨:${Name}⟩¦${string}` ? `⟨:${Name}⟩` : GlobalValue<Name>;
+type DeclaredGlobal<Scope, Name extends string> = Scope extends `${string}‹${Name}›=⟨{0."${Name}⟩¦${string}` ? `⟨{0."${Name}⟩` : GlobalValue<Name, Scope>;
 
 type IsReadOnly<Scope, Name extends string> =
 	Scope extends `${infer Before}‹${Name}›=${string}` ? Before extends `${string}!` ? true : false
@@ -145,12 +155,18 @@ type Operand<T, Scope extends string, Stack, Code, St extends State> =
 	T extends `${infer First}¦${infer Rest}`
 		? First extends `‹${infer Name}›`
 			? Scope extends `${infer Before}${First}=${infer Variable}¦${string}`
-				? Before extends `${string}|${string}`
-					? St[0] extends `${string}c${Variable}${string}`
-						? Suffixes<Rest, Scope, Stack, Code, St, Variable>
-						: Suffixes<Rest, Scope, Stack, Code, [`${St[0]}c${Variable}`, St[1], St[2], St[3]], Variable>
-					: Suffixes<Rest, Scope, Stack, Code, St, Variable>
-				: Global<Scope, Name, T> extends infer Value ? Value extends string ? Suffixes<Rest, Scope, Stack, Code, St, Value> : Value : never
+				? Variable extends `⟨${string}`
+					? HasEnvironment<Scope, Variable> extends true ? Operand<`‹_ENV›¦.¦${T}`, Scope, Stack, Code, St> : Suffixes<Rest, Scope, Stack, Code, St, Variable>
+					: Before extends `${string}|${string}`
+						? St[0] extends `${string}c${Variable}${string}`
+							? Suffixes<Rest, Scope, Stack, Code, St, Variable>
+							: Suffixes<Rest, Scope, Stack, Code, [`${St[0]}c${Variable}`, St[1], St[2], St[3]], Variable>
+						: Suffixes<Rest, Scope, Stack, Code, St, Variable>
+				: Global<Scope, Name, T> extends infer Value
+					? Value extends string
+						? HasEnvironment<Scope, `⟨${Name}`> extends true ? Operand<`‹_ENV›¦.¦${T}`, Scope, Stack, Code, St> : Suffixes<Rest, Scope, Stack, Code, St, Value>
+						: Value
+					: never
 			: First extends `"${string}` | 'nil' | 'true' | 'false' ? Operators<Rest, Scope, Stack, Code, St, First>
 			: First extends `#${infer Digits}`
 				? Digits extends '' ? Operand<Rest, Scope, ['#', 0, Code, Stack], [], St> : Operators<Rest, Scope, Stack, Code, St, Digits>
@@ -158,7 +174,7 @@ type Operand<T, Scope extends string, Stack, Code, St extends State> =
 					? Operand<Rest, Scope, [], [], St> extends [infer Value, `)¦${infer After}`, infer Inner, infer St2 extends State]
 						// only the first value of a call in parentheses counts
 						? Suffixes<After, Scope, Stack, Append<Code, Inner>, St2, Value extends `‹%${string}` | ['item', unknown, unknown] ? ['only', Value, 0] : Value>
-						: ExpectedAfter<Operand<Rest, Scope, [], [], St>, ')'>
+						: UnclosedAfter<Operand<Rest, Scope, [], [], St>>
 					: First extends keyof Unary ? Operand<Rest, Scope, [Unary[First], 0, Code, Stack], [], St>
 					: First extends '{'
 						? Constructor<Rest, Scope, St> extends [infer Values, infer After, infer Inner, infer St2 extends State, infer Keyed]
@@ -173,7 +189,7 @@ type Operand<T, Scope extends string, Stack, Code, St extends State> =
 									? Own extends `${string}‹...›=${infer Table}¦${string}`
 										? Operators<Rest, Scope, Stack, ['call', `‹%${St[1]}›`, ':...', [Table], T, Code], Counted<St>, `‹%${St[1]}›`>
 										: Own extends `${string}‹...›¦${string}` ? Operators<Rest, Scope, Stack, Code, St, ['item', '‹...›', '0']>
-										: SyntaxError<'cannot use \'...\' outside a vararg function near \'...\'', T>
+										: SyntaxError<'cannot use \'...\' outside a vararg function near ', T>
 									: never
 								: Unexpected<T>
 		: never;
@@ -190,14 +206,14 @@ type Suffixes<T, Scope extends string, Stack, Code, St extends State, Value> =
 		? T extends `.¦${string}`
 			? T extends `.¦‹${infer Name}›¦${infer Rest}`
 				? Suffixes<Rest, Scope, Stack, Code, St, Value extends `:${string}` ? LibraryField<Value, Name> : ['.', Value, `"${Name}`]>
-				: T extends `.¦${infer Rest}` ? Expected<'name', Rest> : never
+				: T extends `.¦${infer Rest}` ? Expected<'<name>', Rest> : never
 			: T extends `[¦${infer Rest}`
 				? Operand<Rest, Scope, [], [], St> extends [infer Key, `]¦${infer After}`, infer Inner, infer St2 extends State]
 					? Inner extends [] ? Suffixes<After, Scope, Stack, Code, St2, ['.', Value, Key]>
 						: Keep<Value, Scope, Code, St2, T> extends [infer Kept, infer Code2, infer St3 extends State]
 							? Suffixes<After, Scope, Stack, Append<Code2, Inner>, St3, ['.', Kept, Key]>
 							: never
-					: ExpectedAfter<Operand<Rest, Scope, [], [], St>, ']'>
+					: ExpectedAfter<Operand<Rest, Scope, [], [], St>, '\']\''>
 				: T extends `:¦${infer Rest}`
 					? Rest extends `‹${infer Name}›¦${infer After}`
 						? (Value extends string ? [Value, Code, St] : Kept<Value, Code, St, T>) extends [infer Self, infer Code2, infer St2 extends State]
@@ -205,7 +221,7 @@ type Suffixes<T, Scope extends string, Stack, Code, St extends State, Value> =
 								? Append<Code2, Inner> extends infer Code3 ? Suffixes<After2, Scope, Stack, ['call', `‹%${St3[1]}›`, ['.', Self, `"${Name}`], Values, T, Code3], Counted<St3>, `‹%${St3[1]}›`> : never
 								: Arguments<After, Scope, St2, [Self]>
 							: never
-						: Expected<'name', Rest>
+						: Expected<'<name>', Rest>
 					: Arguments<T, Scope, St, []> extends [infer Values, infer After, infer Inner, infer St2 extends State]
 						? PureCall<Value, Values> extends [infer Kind, infer Name, unknown]
 							? Suffixes<After, Scope, Stack, Append<Code, Inner>, St2, [Kind, Name, Values]>
@@ -224,12 +240,10 @@ type PureCall<Callee, Values> =
 		: 0;
 
 type LibraryField<Library extends string, Name extends string> =
-	Library extends `:${infer Short extends LibraryName}`
+	Library extends `:${infer Short extends LibraryName | 'native'}`
 		? `${Short}.${Name}` extends infer Full extends string
 			? Full extends BuiltinName ? `:${Full}`
-				: Full extends keyof Constants ? Constants[Full]
-				: Full extends keyof WrittenInLua ? `⟨:${Short}_${Name}⟩`
-				: `!${Full} is not supported`
+				: Constants[Full] extends infer Known ? string extends Known ? `!${Full} is not supported` : Known : never
 			: never
 		: ['.', Library, `"${Name}`];
 
@@ -279,30 +293,30 @@ type Keep<Value, Scope, Code, St extends State, T> =
 	IsStable<Value, Scope> extends true ? [Value, Code, St] : Kept<Value, Code, St, T>;
 
 type Kept<Value, Code, St extends State, T> =
-	Counted<St> extends infer After ? [`‹%${St[1]}›`, ['let', `‹%${St[1]}›`, Value, 0, T, Code], After] : never;
+	[Glue<'‹%', St[1], HintOf<Value>, '›'>, Counted<St>] extends [infer Copy, infer After] ? [Copy, ['let', Copy, Value, 0, T, Code], After] : never;
 
 /** Defer copying a callee or table operand until `Link` knows which variables can change. */
 type KeepReference<Value, Scope, Code, St extends State, T> =
 	IsStable<Value, Scope> extends true ? [Value, Code, St]
 		: Value extends string
-			? Counted<St> extends infer After ? [['kept', `‹%${St[1]}›`, Value], ['keep', `‹%${St[1]}›`, Value, 0, T, Code], After] : never
+			? [Glue<'‹%', St[1], HintOf<Value>, '›'>, Counted<St>] extends [infer Copy, infer After] ? [['kept', Copy, Value], ['keep', Copy, Value, 0, T, Code], After] : never
 			: Kept<Value, Code, St, T>;
 
 type Arguments<T, Scope extends string, St extends State, First extends unknown[]> =
 	T extends `(¦${infer Rest}`
 		? Rest extends `)¦${infer After}` ? [First, After, [], St]
 			: List<Rest, Scope, St, First> extends [infer Values, `)¦${infer After}`, infer Code, infer St2] ? [Values, After, Code, St2]
-			: ExpectedAfter<List<Rest, Scope, St, First>, ')'>
+			: UnclosedAfter<List<Rest, Scope, St, First>>
 		: T extends `"${infer Content}¦${infer Rest}` ? [[...First, `"${Content}`], Rest, [], St]
 		: T extends `{¦${infer Rest}`
 			? Constructor<Rest, Scope, St> extends [infer Values, infer After, infer Code, infer St2 extends State, infer Keyed]
 				? Counted<St2> extends infer St3 ? [[...First, `‹%${St2[1]}›`], After, ['table', `‹%${St2[1]}›`, Values, Keyed, T, Code], St3] : never
 				: Constructor<Rest, Scope, St>
-			: Unexpected<T>;
+			: SyntaxError<'function arguments expected near ', T>;
 
 /** Gives a tuple of expressions, or `['...', expressions, variable]` when the last one can have any number of values. */
 type List<T, Scope extends string, St extends State, Values extends unknown[] = [], Code = []> =
-	Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
+	T extends string ? Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
 		? Inner extends []
 			? After extends `,¦${infer Rest}` ? List<Rest, Scope, St2, [...Values, Value], Code>
 				: Value extends ['item', '‹...›', '0'] ? [['...', Values, '‹...›'], After, Code, St2]
@@ -311,7 +325,8 @@ type List<T, Scope extends string, St extends State, Values extends unknown[] = 
 				? After extends `,¦${infer Rest}` ? List<Rest, Scope, St3, [...Kept, Value], Append<Code2, Inner>>
 					: LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, After, Code3, St3] : never
 				: never
-		: Operand<T, Scope, [], [], St>;
+		: Operand<T, Scope, [], [], St>
+		: never;
 
 /** The end of a list. A call there gives all of its values. */
 type LastItem<Values extends unknown[], Value, Code, Inner> =
@@ -335,14 +350,15 @@ type Constructor<T, Scope extends string, St extends State, Values extends unkno
 		: T extends `[¦${infer Rest}`
 			? Operand<Rest, Scope, [], [], St> extends [infer Key, `]¦=¦${infer After}`, infer Inner, infer St2 extends State]
 				? KeyedItem<Key, After, Scope, St2, Values, Keyed, Append<Code, Inner>>
-				: ExpectedAfter<Operand<Rest, Scope, [], [], St>, ']'>
+				: Operand<Rest, Scope, [], [], St> extends [unknown, `]¦${infer After}`, unknown, unknown] ? Expected<'\'=\'', After>
+				: ExpectedAfter<Operand<Rest, Scope, [], [], St>, '\']\''>
 			: Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
 				? (Inner extends [] ? [Values, Code, St2] : KeepAll<Values, Scope, Code, St2, T>) extends [infer Kept extends unknown[], infer Code2, infer St3 extends State]
 					? After extends `${'' | ',¦' | ';¦'}}¦${infer End}`
 						? LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, End, Code3, St3, Keyed] : never
 						: After extends `${',' | ';'}¦${infer Rest}`
 							? Constructor<Rest, Scope, St3, [...Kept, Value], Keyed, Append<Code2, Inner>>
-							: Expected<'}', After>
+							: Unclosed<'}', After>
 					: never
 				: Operand<T, Scope, [], [], St>;
 
@@ -354,7 +370,7 @@ type KeyedItem<Key, T, Scope extends string, St extends State, Values extends un
 		? After extends `${',' | ';'}¦${infer Rest}`
 			? Constructor<Rest, Scope, St2, Values, [...Keyed, [Key, Value]], Append<Code, Inner>>
 			: After extends `}¦${infer End}` ? Append<Code, Inner> extends infer Code2 ? [Values, End, Code2, St2, [...Keyed, [Key, Value]]] : never
-			: Expected<'}', After>
+			: Unclosed<'}', After>
 		: Operand<T, Scope, [], [], St>;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -363,33 +379,43 @@ type KeyedItem<Key, T, Scope extends string, St extends State, Values extends un
 /** From the parameters to `end`. Gives the function's number, which is also the label of its first block. */
 type FunctionBody<T, Scope extends string, St extends State, Self extends string = ''> =
 	T extends `(¦${infer Names})¦${infer Body}`
-		? Parameters<`${Self}${Names}`, St[1], `|${St[1]}|${Scope}`> extends [infer Code, infer Inner extends string]
+		? Parameters<`${Self}${Names}`, St[1], `|${St[1]}|${Scope}`, T> extends [infer Code, infer Inner extends string]
 			? Statements<Body, Code, Inner, ['function', St[1]], FunctionState<St>> extends infer Result
 				? Result extends [infer After, infer Code, infer St2 extends State]
 					? After extends `end¦${infer Rest}` ? [St[1], Rest, [St2[0], St2[1], St[2] | St2[2] | [St2[3], Code, 'return'], St[3]]]
-						: Expected<'end', After>
+						: Unclosed<'end', After>
 					: Result
 				: never
-			: SyntaxError<'\'name\' expected in a list of parameters', T>
-		: Expected<'(', T>;
+			: ParametersError<T>
+		: ParametersError<T>;
+
+/** Goes through them again to find what is wrong. */
+type ParametersError<T> =
+	T extends `${infer Before}¦${infer Rest}`
+		? Before extends '(' | ','
+			? Rest extends `‹${string}›¦${infer After}` ? After extends `,¦${string}` ? ParametersError<After> : Expected<'\')\'', After>
+				: Rest extends `...¦${infer After}` ? Expected<'\')\'', After extends `‹${string}›¦${infer More}` ? More : After>
+				: Expected<'<name> or \'...\'', Rest>
+			: Expected<'\'(\'', T>
+		: never;
 
 /** The function's own blocks are apart from the others until its end, which keeps the union that each block goes into small. */
 type FunctionState<St extends State> = Increment<St[1]> extends infer Count extends string ? [St[0], Count, never, St[1]] : never;
 
 /** Gives the scope with the parameters, and the code that the function starts with. */
-type Parameters<Names, Id extends string, Scope extends string, Variables extends string[] = []> =
-	Names extends '' ? [Variables extends [] ? ['enter', Variables, 0, 0, 0, []] : ['box', Variables, 0, 0, 0, ['enter', Variables, 0, 0, 0, []]], Scope]
+type Parameters<Names, Id extends string, Scope extends string, Start, Variables extends string[] = []> =
+	Names extends '' ? [Variables extends [] ? ['enter', Variables, 0, 0, Start, []] : ['box', Variables, 0, 0, 0, ['enter', Variables, 0, 0, Start, []]], Scope]
 		: Names extends `‹${infer Name}›¦${infer Rest}`
 			? Rest extends '' | `,¦${'‹' | '...'}${string}`
 				? Unused<Scope, `${Name}.${Id}`> extends infer Variable extends string
-					? Parameters<Rest extends `,¦${infer More}` ? More : Rest, Id, `‹${Name}›=${Variable}¦${Scope}`, [...Variables, Variable]>
+					? Parameters<Rest extends `,¦${infer More}` ? More : Rest, Id, `‹${Name}›=${Variable}¦${Scope}`, Start, [...Variables, Variable]>
 					: never
 				: 'invalid'
-			: Names extends '...¦' ? [['box', Variables, 0, 0, 0, ['enter', [...Variables, '...'], 0, 0, 0, []]], `‹...›¦${Scope}`]
+			: Names extends '...¦' ? [['box', Variables, 0, 0, 0, ['enter', [...Variables, '...'], 0, 0, Start, []]], `‹...›¦${Scope}`]
 			// Keep a private reference for ... even when another local shadows the name.
 			: Names extends `...¦‹${infer Name}›¦`
 				? [
-					['call', `‹${Name}.${Id}›`, ':table.pack', ['...', [], '‹...›'], 0, ['box', Variables, 0, 0, 0, ['enter', [...Variables, '...'], 0, 0, 0, []]]],
+					['call', `‹${Name}.${Id}›`, ':table.pack', ['...', [], '‹...›'], 0, ['box', Variables, 0, 0, 0, ['enter', [...Variables, '...'], 0, 0, Start, []]]],
 					`!‹${Name}›=‹${Name}.${Id}›¦‹...›=‹${Name}.${Id}›¦${Scope}`,
 				]
 				: 'invalid';
@@ -403,7 +429,8 @@ type ReturnNothing = ['end', '', 0, 0, 0, 0];
 type Statements<T, Code, Scope extends string, Stack, St extends State> =
 	Block<T, Code, Scope, Stack, St, SmallTank> extends infer Result
 		? Result extends ['paused', infer T2, infer Code2, infer Scope2 extends string, infer Stack2, infer St2 extends State]
-			? Statements<T2, Code2, Scope2, Stack2, St2>
+			// `Link` has the same limit, and starts again for each block
+			? Statements<T2, Code2 extends [] ? [] : ['block', Code2, 0, 0, 0, []], Scope2, Stack2, St2>
 			: Result
 		: never;
 
@@ -428,38 +455,38 @@ type Block<T, Code, Scope extends string, Stack, St extends State, F extends Fue
 						? Rest extends `${'function' | '<' | '*' | `‹${string}`}¦${string}` ? GlobalStatement<Rest, Code, Scope, Stack, St, F['n']> : AssignmentOrCall<T, Code, Scope, Stack, St, F['n']>
 						: AssignmentOrCall<T, Code, Scope, Stack, St, F['n']>
 				: First extends 'local' ? Local<Rest, Code, Scope, Stack, St, F['n']>
-				: First extends 'end' ? End<Rest, Code, Stack, St, F['n'], T>
+				: First extends 'end' ? End<Rest, Code, Scope, Stack, St, F['n'], T>
 				: First extends 'if'
 					? Operand<Rest, Scope, [], Code, St> extends [infer Condition, `then¦${infer Body}`, infer Code2, infer St2 extends State]
 						? Block<Body, ['if', `e${St2[1]}`, Condition, 0, Rest, Code2], Scope, ['if', St2[1], Scope, `e${St2[1]}`, 0, Stack], Counted<St2>, F['n']>
-						: ExpectedAfter<Operand<Rest, Scope, [], Code, St>, 'then'>
+						: ExpectedAfter<Operand<Rest, Scope, [], Code, St>, '\'then\''>
 					: First extends 'return' ? Return<Rest, Code, Scope, Stack, St, F['n']>
 					: First extends 'for' ? For<Rest, Code, Scope, Stack, St, F['n']>
-					: First extends 'else' | 'elseif' ? Else<First, Rest, Code, Stack, St, F['n'], T>
+					: First extends 'else' | 'elseif' ? Else<First, Rest, Code, Scope, Stack, St, F['n'], T>
 					: First extends 'while'
 						? Operand<Rest, Scope, [], [], St> extends [infer Condition, `do¦${infer Body}`, infer Inner, infer St2 extends State]
 							? Append<Code, Inner> extends infer Code2 ? OpenLoop<Body, ['if', `x${St2[1]}`, Condition, 0, Rest, ['mark', `‹~${St2[1]}›`, 0, 0, 0, Code2]], Scope, Scope, ['while', [Condition, Inner], Rest, Stack], St2, F['n']> : never
-							: ExpectedAfter<Operand<Rest, Scope, [], [], St>, 'do'>
+							: ExpectedAfter<Operand<Rest, Scope, [], [], St>, '\'do\''>
 						: First extends 'function' ? FunctionStatement<Rest, Code, Scope, Stack, St, F['n']>
 						: First extends 'do' ? Block<Rest, Code, Scope, ['do', St[1], Scope, 0, 0, Stack], Counted<St>, F['n']>
 						: First extends 'repeat' ? OpenLoop<Rest, ['mark', `‹~${St[1]}›`, 0, 0, 0, Code], Scope, Scope, ['repeat', 0, 0, Stack], St, F['n']>
 						: First extends 'until' ? Until<Rest, Code, Scope, Stack, St, F['n'], T>
 						: First extends 'break'
 							? Scope extends `${infer Inner}~${infer Id}~${string}`
-								? Inner extends `${string}|${string}` ? SyntaxError<'break outside a loop', Rest> : Block<Rest, [], Scope, Stack, Closed<St, Code, `x${Id}`, 'unreachable'>, F['n']>
-								: SyntaxError<'break outside a loop', Rest>
+								? Inner extends `${string}|${string}` ? SyntaxError<'break outside loop near ', T> : Block<Rest, [], Scope, Stack, Closed<St, CloseIn<Inner, Code, T>, `x${Id}`, `u${St[1]}`>, F['n']>
+								: SyntaxError<'break outside loop near ', T>
 							: First extends 'goto'
-								? Rest extends `‹${infer Name}›¦${infer After}` ? Block<After, [], Scope, Stack, Closed<St, Code, ['goto', Name, Stack, Scope, T], 'unreachable'>, F['n']> : Expected<'name', Rest>
+								? Rest extends `‹${infer Name}›¦${infer After}` ? Block<After, [], Scope, Stack, Closed<St, Code, ['goto', Name, Stack, Scope, T], `u${St[1]}`>, F['n']> : Expected<'<name>', Rest>
 								: First extends '::'
 									? Rest extends `‹${infer Name}›¦::¦${infer After}`
 										? LabelName<Name, Stack> extends infer Label extends string
-											? Label extends St[3] | Labels<St[2]> ? SyntaxError<`label '${Name}' already defined`, T>
-												: Block<After, [], Scope, Stack, Closed<St, Code, ['label', Label, LabelScope<After, Scope>], Label>, F['n']>
+											? Label extends St[3] | Labels<St[2]> ? SyntaxError<`label '${Name}' already defined on line ¤`, T, T>
+												: Block<After, [], Scope, Stack, Closed<St, Code, ['label', Label, LabelScope<After, Scope>, Scope, After], Label>, F['n']>
 											: never
-										: Expected<'name', Rest>
+										: Rest extends `‹${string}›¦${infer After}` ? Expected<'\'::\'', After> : Expected<'<name>', Rest>
 									: First extends ';' ? Block<Rest, Code, Scope, Stack, St, F['n']>
 									: First extends '(' ? AssignmentOrCall<T, Code, Scope, Stack, St, F['n']>
-									: First extends '$' ? Stack extends ['function', string] ? [T, Code, St] : Expected<Stack extends ['repeat', ...unknown[]] ? 'until' : 'end', T>
+									: First extends '$' ? Stack extends ['function', string] ? [T, Code, St] : ExpectedEnd<Stack, T>
 									: Unexpected<T>
 			: never;
 
@@ -469,66 +496,96 @@ type Labels<Blocks> = Blocks extends [infer Label, unknown, unknown] ? Label : n
 type Closed<St extends State, Code, Next, Label extends string> =
 	St[2] | [St[3], Code, Next] extends infer Blocks ? [St[0], St[1], Blocks, Label] : never;
 
-type End<T, Code, Stack, St extends State, F extends Fuel, Before> =
-	Stack extends [infer Kind, infer Id extends string, infer Outer extends string, infer A, infer B, infer Rest]
-		? Kind extends 'if'
-			? B extends 0
-				? Block<T, [], Outer, Rest, Closed<St, Code, A, A & string>, F>
-				: A extends 0
-					? Block<T, [], Outer, Rest, Closed<St, Code, B, B & string>, F>
-					: Block<T, [], Outer, Rest, Closed<[St[0], St[1], St[2] | [A, [], B], St[3]], Code, B, B & string>, F>
-			: Kind extends 'for' ? Block<T, [], Outer, Rest, Closed<St, [A, B, `b${Id}`, 0, 0, Code], `x${Id}`, `x${Id}`>, F>
-			: Kind extends 'while'
-				? A extends [infer Condition, infer Inner]
-					? Append<Code, Inner> extends infer Code2 ? Block<T, [], Outer, Rest, Closed<St, ['loop', `‹~${Id}›`, Condition, `b${Id}`, B, Code2], `x${Id}`, `x${Id}`>, F> : never
-					: never
-				: Kind extends 'each' ? Block<T, [], Outer, Rest, Closed<St, ['each', `‹@${Id}›`, A, `b${Id}`, B, Code], `x${Id}`, `x${Id}`>, F>
-				: Kind extends 'do' ? Block<T, Code, Outer, Rest, St, F>
-				: Expected<'until', Before>
-		: Stack extends ['function', ''] ? Expected<'<eof>', Before> : [Before, Code, St];
+/** The code with what closes the variables of the scope that `Kind` ends. They are found newest first, which is the right order. */
+type CloseBlock<Code, Kind, Id extends string, Scope, Outer extends string, T> =
+	Scope extends `${string}&${string}`
+		? Kind extends 'if' | 'do' ? Scope extends `${infer Inner}${Outer}` ? CloseIn<Inner, Code, T> : never
+			: Scope extends `${infer Inner}~${Id}~${string}` ? CloseIn<Inner, Code, T> : Code
+		: Code;
 
-type Else<First, T, Code, Stack, St extends State, F extends Fuel, Before> =
+type CloseIn<Inner, Code, T> =
+	Inner extends `${string}&!‹${string}›=${infer Variable}¦${infer Rest}` ? CloseIn<Rest, ['close', Variable, 0, 0, T, Code], T> : Code;
+
+type End<T, Code, Scope, Stack, St extends State, F extends Fuel, Before> =
+	Stack extends [infer Kind, infer Id extends string, infer Outer extends string, infer A, infer B, infer Rest]
+		? CloseBlock<Code, Kind, Id, Scope, Outer, Before> extends infer Code
+			? Kind extends 'if'
+				? B extends 0
+					? Block<T, [], Outer, Rest, Closed<St, Code, A, A & string>, F>
+					: A extends 0
+						? Block<T, [], Outer, Rest, Closed<St, Code, B, B & string>, F>
+						: Block<T, [], Outer, Rest, Closed<[St[0], St[1], St[2] | [A, [], B], St[3]], Code, B, B & string>, F>
+				: Kind extends 'for' ? Block<T, [], Outer, Rest, Closed<St, [A, B, `b${Id}`, 0, 0, Code], `x${Id}`, `x${Id}`>, F>
+				: Kind extends 'while'
+					? A extends [infer Condition, infer Inner]
+						? Append<Code, Inner> extends infer Code2 ? Block<T, [], Outer, Rest, Closed<St, ['loop', `‹~${Id}›`, Condition, `b${Id}`, B, Code2], `x${Id}`, `x${Id}`>, F> : never
+						: never
+					: Kind extends 'each'
+						? Block<
+							T,
+							Scope extends `${string}~${Id}~&${string}` ? ['close', `‹@${Id}›`, 0, 0, Before, []] : [],
+							Outer,
+							Rest,
+							Closed<St, ['each', `‹@${Id}›`, A, `b${Id}`, B, Code], `x${Id}`, `x${Id}`>,
+							F
+						>
+						: Kind extends 'do' ? Block<T, Code, Outer, Rest, St, F>
+						: ExpectedEnd<Stack, Before>
+			: never
+		: Stack extends ['function', ''] ? ExpectedEnd<Stack, Before> : [Before, Code, St];
+
+type Else<First, T, Code, Inside, Stack, St extends State, F extends Fuel, Before> =
 	Stack extends ['if', infer Id extends string, infer Scope extends string, infer A extends string, unknown, infer Outer]
-		? Closed<St, Code, `d${Id}`, A> extends infer St2 extends State
+		? Closed<St, CloseBlock<Code, 'if', Id, Inside, Scope, Before>, `d${Id}`, A> extends infer St2 extends State
 			? First extends 'else' ? Block<T, [], Scope, ['if', Id, Scope, 0, `d${Id}`, Outer], St2, F>
 				: Operand<T, Scope, [], [], St2> extends [infer Condition, `then¦${infer Body}`, infer Code2, infer St3 extends State]
 					? Block<Body, ['if', `${A}'`, Condition, 0, T, Code2], Scope, ['if', Id, Scope, `${A}'`, `d${Id}`, Outer], St3, F>
-					: ExpectedAfter<Operand<T, Scope, [], [], St2>, 'then'>
+					: ExpectedAfter<Operand<T, Scope, [], [], St2>, '\'then\''>
 			: never
-		: Expected<Stack extends ['repeat', ...unknown[]] ? 'until' : Stack extends ['function', ''] ? '<eof>' : 'end', Before>;
+		: ExpectedEnd<Stack, Before>;
 
-/** Starts the body of a loop, at a label for each next time around. Variables of the loop can need boxes, like parameters. */
-type OpenLoop<T, Code, Scope extends string, Outer, Entry, St extends State, F extends Fuel> =
+/**
+ * Starts the body of a loop, at a label for each next time around. Variables of the loop can need boxes, like parameters.
+ * `Hidden` is a variable without a name that is closed after the loop.
+ */
+type OpenLoop<T, Code, Scope extends string, Outer, Entry, St extends State, F extends Fuel, Hidden extends string = ''> =
 	Entry extends [infer Kind, infer A, infer B, infer Stack]
-		? Block<T, Kind extends 'each' ? ['box', A, 0, 0, 0, []] : [], `~${St[1]}~${Scope}`, [Kind, St[1], Outer, A, B, Stack], Closed<Counted<St>, Code, `b${St[1]}`, `b${St[1]}`>, F>
+		? Block<T, Kind extends 'each' ? ['box', A, 0, 0, 0, []] : [], `~${St[1]}~${Hidden}${Scope}`, [Kind, St[1], Outer, A, B, Stack], Closed<Counted<St>, Code, `${Kind extends 'each' ? 'x' : 'b'}${St[1]}`, `b${St[1]}`>, F>
 		: never;
 
 type Until<T, Code, Scope extends string, Stack, St extends State, F extends Fuel, Before> =
 	Stack extends ['repeat', infer Id extends string, infer Outer extends string, unknown, unknown, infer Rest]
 		? Operand<T, Scope, [], Code, St> extends [infer Condition, infer After, infer Code2, infer St2 extends State]
-			? Combine<'not', 0, Condition> extends infer Again ? Block<After, [], Outer, Rest, Closed<St2, ['loop', `‹~${Id}›`, Again, `b${Id}`, T, Code2], `x${Id}`, `x${Id}`>, F> : never
+			? Combine<'not', 0, Condition> extends infer Again
+				? CloseBlock<[], 'repeat', Id, Scope, Outer, T> extends infer Closing
+					? Closing extends [] ? Block<After, [], Outer, Rest, Closed<St2, ['loop', `‹~${Id}›`, Again, `b${Id}`, T, Code2], `x${Id}`, `x${Id}`>, F>
+						// the condition can use the variables that are closed after it
+						: Block<After, [], Outer, Rest, Closed<St2, ['loop', `‹~${Id}›`, '‹%›', `b${Id}`, T, Append<['let', '‹%›', Again, 0, T, Code2], Closing>], `x${Id}`, `x${Id}`>, F>
+					: never
+				: never
 			: Operand<T, Scope, [], Code, St>
-		: Expected<Stack extends ['function', ''] ? '<eof>' : 'end', Before>;
+		: ExpectedEnd<Stack, Before>;
 
 type BlockEnd = `${'end' | 'else' | 'elseif' | 'until' | '$'}¦${string}`;
 
 type Return<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
-	T extends BlockEnd ? Block<T, [], Scope, Stack, Closed<St, Code, ReturnNothing, 'unreachable'>, F>
+	T extends BlockEnd ? Block<T, [], Scope, Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>, F>
 		: T extends `;¦${infer Rest}`
-			? Rest extends BlockEnd ? Block<Rest, [], Scope, Stack, Closed<St, Code, ReturnNothing, 'unreachable'>, F> : Expected<'end', Rest>
+			? Rest extends BlockEnd ? Block<Rest, [], Scope, Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>, F> : ExpectedEnd<Stack, Rest>
 			: List<T, Scope, St> extends [infer Values, infer After, infer Inner, infer St2 extends State]
 				? (After extends `;¦${infer Rest}` ? Rest : After) extends infer T2
 					? T2 extends BlockEnd
-						? Block<T2, [], Scope, Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T>, 0, 'unreachable'>, F>
-						: Expected<'end', T2>
+						? Block<T2, [], Scope, Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>, F>
+						: ExpectedEnd<Stack, T2>
 					: never
 				: List<T, Scope, St>;
 
-/** `return call()` does not need to come back, so recursion that way can go on forever. */
-type ReturnCode<Values, Code, T> =
+/** `return call()` does not need to come back, so recursion that way can go on forever, unless there is something to close first. */
+type ReturnCode<Values, Code, T, Scope> =
 	Values extends [infer Value] ? ['return', '', Value, 0, T, Code]
 		: Values extends ['...', [], infer Variable]
-			? TailCall<Code, `…${Variable & string}`> extends infer Changed ? Changed extends [] ? ['returns', '', Values, 0, T, Code] : Changed : never
+			? (Scope extends `${infer Own}|${string}` ? Own extends `${string}&${string}` ? [] : 0 : never) extends [] ? ['returns', '', Values, 0, T, Code]
+				: TailCall<Code, `…${Variable & string}`> extends infer Changed ? Changed extends [] ? ['returns', '', Values, 0, T, Code] : Changed : never
 			: ['returns', '', Values, 0, T, Code];
 
 type TailCall<Code, Variable> =
@@ -539,7 +596,7 @@ type TailCall<Code, Variable> =
 
 /** Constant numeric bounds can be checked once and stored as the initial loop cell. */
 type FixedRange<From, To> =
-	Extract<From | To, Dynamic | NotANumber> extends never ? Less<To, From> extends 'false' ? true : false : false;
+	Extract<From | To, Dynamic | NotAnInteger> extends never ? Less<To, From> extends 'false' ? true : false : false;
 
 type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
 	AssignedName<T> extends [infer Name extends string, infer Rest]
@@ -560,8 +617,8 @@ type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel>
 						F
 					>
 					: never
-				: SyntaxError<'\'for\' needs a start and a limit', T>
-			: ExpectedAfter<List<Rest, Scope, St>, 'do'>
+				: Range extends [unknown] ? Expected<'\',\'', `do¦${Body}`> : SyntaxError<'\'do\' expected near \',\'', T>
+			: ExpectedAfter<List<Rest, Scope, St>, List<Rest, Scope, St> extends [[unknown], ...unknown[]] ? '\',\'' : '\'do\''>
 		: NameList<T, '', [], 'for'> extends infer Listed
 			? Listed extends [infer Names extends string[], infer After]
 				? After extends `in¦${infer Rest}`
@@ -574,18 +631,21 @@ type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel>
 								Scope,
 								['each', Variables, T, Stack],
 								St2,
-								F
+								F,
+								// a fourth value is closed after the loop, and `ipairs` never gives one
+								Values extends ['...', [], unknown] ? Inner extends ['call', unknown, ':ipairs', ...unknown[]] ? '' : `&!‹›=‹@${St2[1]}›¦`
+									: Values extends [unknown, unknown?, unknown?] ? '' : `&!‹›=‹@${St2[1]}›¦`
 							>
 							: never
-						: ExpectedAfter<List<Rest, Scope, St>, 'do'>
-					: Expected<T extends `${string}¦${infer Next}¦${string}` ? Next extends ',' ? 'in' : '=\' or \'in' : 'in', After>
+						: ExpectedAfter<List<Rest, Scope, St>, '\'do\''>
+					: Expected<T extends `${string}¦${infer Next}¦${string}` ? Next extends ',' ? '\'in\'' : '\'=\' or \'in\'' : '\'in\'', After>
 				: Listed
 			: never;
 
 type ForRange<Range> =
 	Range extends ['...', infer First extends unknown[], infer Variable] ? ForRange<[...First, ['item', Variable, '0']]>
 		: Range extends [infer From, infer To] ? [From, To, '1']
-		: Range extends [unknown, unknown, unknown] ? Range : never;
+		: Range extends [unknown, unknown, unknown] ? Range : 0;
 
 /** The first one is read-only, since it is also where the loop is. */
 type EachVariables<Names, Id extends string, Scope extends string, Variables extends unknown[] = []> =
@@ -603,7 +663,7 @@ type NameList<T, Mark extends string, Names extends string[] = [], Kind = 'local
 					: NameThen<Name, Own, After, Mark, Names, Kind>
 				: Marked
 			: never
-		: Expected<'name', T>;
+		: Expected<'<name>', T>;
 
 type NameThen<Name extends string, Own extends string, After, Mark extends string, Names extends string[], Kind> =
 	After extends `,¦${infer More}` ? NameList<More, Mark, [...Names, `${Own}${Name}`], Kind> : [[...Names, `${Own}${Name}`], After];
@@ -613,9 +673,9 @@ type Attribute<T, Mark extends string = '', Kind = 'local'> =
 		? Rest extends `‹${infer Name}›¦${infer After}`
 			? Name extends 'const' | 'close'
 				? [Kind, Name] extends ['global', 'close'] ? SyntaxError<'global variables cannot be to-be-closed', T>
-					: After extends `>¦${infer End}` ? [Name extends 'close' ? '!&' : '!', End] : Expected<'>', After>
+					: After extends `>¦${infer End}` ? [Name extends 'close' ? '!&' : '!', End] : Expected<'\'>\'', After>
 				: SyntaxError<`unknown attribute '${Name}'`, Rest>
-			: Expected<'name', Rest>
+			: Expected<'<name>', Rest>
 		: [Mark, T];
 
 type AttributeAndNames<T> =
@@ -635,6 +695,7 @@ type Local<T, Code, Scope extends string, Stack, St extends State, F extends Fue
 					? Block<After, ['function', Variable, Id, 0, T, Code], `‹${Name}›=${Variable}¦${Scope}`, Stack, St2, F>
 					: FunctionBody<Rest, `‹${Name}›=${Variable}¦${Scope}`, St>
 				: never
+			: T extends `function¦${infer Rest}` ? Expected<'<name>', Rest>
 			: LocalList<T, Code, Scope, Stack, St, F>;
 
 /** Makes the instruction that found the value store it, if there is one, and stores it with another one otherwise. */
@@ -663,22 +724,22 @@ type LocalList<T, Code, Scope extends string, Stack, St extends State, F extends
  * The names become visible after all of the values, so `local x = x` uses the outer one. A variable never has the name
  * of one that is still visible, so storing the first value cannot change the ones after it.
  */
-type DeclareLocals<Names, Values, Code, Scope extends string, T> =
+type DeclareLocals<Names, Values, Code, Scope extends string, T, ToClose = []> =
 	Names extends [infer Marked extends string, ...infer Rest]
 		? TakeValue<Values> extends [infer Value, infer Others]
 			? Marked extends `!${infer Name}`
 				? Name extends `&${infer Plain}`
 					? Declare<Scope, Plain> extends infer Variable extends string
-						? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `!‹${Plain}›=${Variable}¦${Scope}`, T>
+						? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `&!‹${Plain}›=${Variable}¦${Scope}`, T, [Variable, Plain]>
 						: never
 					: Declare<Scope, Name> extends infer Variable extends string
-						? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `!‹${Name}›=${Variable}¦${Scope}`, T>
+						? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `!‹${Name}›=${Variable}¦${Scope}`, T, ToClose>
 						: never
 				: Declare<Scope, Marked> extends infer Variable extends string
-					? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `‹${Marked}›=${Variable}¦${Scope}`, T>
+					? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `‹${Marked}›=${Variable}¦${Scope}`, T, ToClose>
 					: never
 			: never
-		: [Code, Scope];
+		: [ToClose extends [infer Variable, infer Name] ? ['to close', Variable, Name, Variable, T, Code] : Code, Scope];
 
 /** The next value of a list, and what is left of it. The end of an open list counts up the values taken. */
 type TakeValue<Values> =
@@ -692,13 +753,18 @@ type TakeValue<Values> =
 type Assign<Scope, Name extends string, Value, Code, St extends State, T> =
 	(Scope extends `${string}‹${Name}›=${infer Variable}¦${string}` ? Variable : Global<Scope, Name, T>) extends infer Variable
 		? Variable extends string
-			? IsReadOnly<Scope, Name> extends true ? SyntaxError<`attempt to assign to const variable '${Name}'`, T>
-				: [AssignCode<Variable, Value, Code, T>, Assigned<St[0], Scope, Name, GlobalName<Variable>>] extends [infer Code2, infer Names] ? [Code2, [Names, St[1], St[2], St[3]]] : never
+			? HasEnvironment<Scope, Variable extends `‹${string}` ? '' : `⟨${Name}`> extends true ? AssignField<Scope, `"${Name}`, Value, Code, St, T>
+				: IsReadOnly<Scope, Name> extends true ? SyntaxError<`attempt to assign to const variable '${Name}'`, T>
+				: [AssignCode<Variable, Value, Code, T>, Assigned<St[0], Scope, Name, GlobalName<Variable, Name>>] extends [infer Code2, infer Names] ? [Code2, [Names, St[1], St[2], St[3]]] : never
 			: Variable
 		: never;
 
+/** A global that is a field of the local `_ENV`. */
+type AssignField<Scope, Key, Value, Code, St extends State, T> =
+	Operand<'‹_ENV›¦;¦', Scope & string, [], [], St> extends [infer Table, unknown, unknown, infer St2] ? [['index', Table, Key, Value, T, Code], St2] : never;
+
 /** Assigning to a builtin is what makes `Parse` start over, with it as an ordinary global. */
-type GlobalName<Variable extends string> = Variable extends `:${string}` ? `${Variable};` : Variable;
+type GlobalName<Variable extends string, Name extends string> = Variable extends `${'‹' | '⟨'}${string}` ? Variable : `:${Name};`;
 
 type AssignCode<Variable extends string, Value, Code, T> =
 	Variable extends `‹${string}`
@@ -727,32 +793,31 @@ type AssignmentOrCall<T, Code, Scope extends string, Stack, St extends State, F 
 				// a call that is a statement does not need its results
 				? Block<After, Append<Code, ['call', '', Callee, Values, Position, Before]>, Scope, Stack, St2, F>
 				: Target extends ['pure', unknown, unknown] ? Block<After, ['let', '‹%›', Target, 0, T, Append<Code, Inner>], Scope, Stack, St2, F>
-				: After extends `${infer Token}¦${string}` ? SyntaxError<`syntax error near ${Shown<Token>}`, After> : never
+				: SyntaxError<'syntax error near ', After>
 		: Operand<T, Scope, [], [], St>;
 
 /** The targets up to the `=`, each a table and a key, or the name of a variable. `Last` started at `Before`. */
 type Targets<T, Scope extends string, Code, St extends State, All extends unknown[], Last, Before> =
 	TargetOf<Last, Before> extends infer Target
-		? Target extends SyntaxError<string, unknown> ? Target
+		? Target extends 0 ? SyntaxError<'syntax error near ', T>
 			: T extends `=¦${infer Rest}` ? [[...All, Target], Rest, Code, St]
 			: T extends `,¦${infer Rest}`
 				// values are stored from right to left, but the error is about the first name that cannot be assigned to
 				? (Target extends string ? Assign<Scope, Target, 'nil', [], St, T> : 0) extends infer Early
-					? Early extends SyntaxError<string, unknown> ? Early
+					? Early extends AnyError ? Early
 						: Operand<Rest, Scope, [], [], St> extends [infer Next, infer After, infer Inner, infer St2 extends State]
 							? Targets<After, Scope, Append<Code, Inner>, St2, [...All, Target], Next, Rest>
 							: Operand<Rest, Scope, [], [], St>
 					: never
-				: Expected<'=', T>
+				: Expected<'\'=\'', T>
 		: never;
 
+/** 0 is for everything that cannot be assigned to. */
 type TargetOf<Value, T> =
 	Value extends ['.', unknown, unknown] ? Value
-		: Value extends `‹%${string}` ? SyntaxError<'cannot assign to this', T>
-		: Value extends string ? T extends `‹${infer Name}›¦${infer Rest}`
-			? Rest extends `${'=' | ','}¦${string}` ? Name : SyntaxError<'cannot assign to this', T>
-			: SyntaxError<'cannot assign to this', T>
-		: SyntaxError<'cannot assign to this', T>;
+		: Value extends `‹%${string}` ? 0
+		: Value extends string ? T extends `‹${infer Name}›¦${infer Rest}` ? Rest extends `${'.' | '('}¦${string}` ? 0 : Name : 0
+		: 0;
 
 /** `Code` is that of the targets, and `Inner` that of the values. */
 type AssignAll<Targets, Values, Scope extends string, Code, Inner, St extends State, T> =
@@ -814,7 +879,7 @@ type FunctionStatement<T, Code, Scope extends string, Stack, St extends State, F
 		? Rest extends `(¦${string}`
 			// finds out that it cannot be assigned to before going through all of it
 			? Assign<Scope, Name, 'nil', Code, St, T> extends infer Early
-				? Early extends SyntaxError<string, unknown> ? Early
+				? Early extends AnyError ? Early
 					: FunctionBody<Rest, Scope, St> extends [infer Id, infer After, infer St2 extends State]
 						? Assign<Scope, Name, `‹%${St2[1]}›`, ['function', `‹%${St2[1]}›`, Id, 0, T, Code], Counted<St2>, T> extends [infer Code2, infer St3 extends State]
 							? Block<After, Code2, Scope, Stack, St3, F>
@@ -824,17 +889,17 @@ type FunctionStatement<T, Code, Scope extends string, Stack, St extends State, F
 			: Operand<`‹${Name}›¦;¦`, Scope, [], [], St> extends [infer Target, unknown, unknown, infer St2 extends State]
 				? FunctionField<Target, Rest, Code, Scope, Stack, St2, Fuel, T>
 				: Operand<`‹${Name}›¦;¦`, Scope, [], [], St>
-		: Expected<'name', T>;
+		: Expected<'<name>', T>;
 
 type FunctionField<Target, T, Code, Scope extends string, Stack, St extends State, F extends Fuel, Position> =
 	T extends `${infer Separator extends '.' | ':'}¦‹${infer Name}›¦${infer Rest}`
-		? Rest extends `${'.' | ':'}¦${string}` ? FunctionField<['.', Target, `"${Name}`], Rest, Code, Scope, Stack, St, Fuel, Position>
+		? [Separator, Rest] extends ['.', `${'.' | ':'}¦${string}`] ? FunctionField<['.', Target, `"${Name}`], Rest, Code, Scope, Stack, St, Fuel, Position>
 			: FunctionBody<Rest, Scope, St, Separator extends ':' ? Rest extends `(¦)¦${string}` ? '‹self›¦' : '‹self›¦,¦' : ''> extends infer Result
 				? Result extends [infer Id, infer After, infer St2 extends State]
 					? Block<After, ['index', Target, `"${Name}`, `‹%${St2[1]}›`, Position, ['function', `‹%${St2[1]}›`, Id, 0, Position, Code]], Scope, Stack, Counted<St2>, F>
 					: Result
 				: never
-		: Expected<'name', T extends `${'.' | ':'}¦${infer Rest}` ? Rest : T>;
+		: T extends `${'.' | ':'}¦${infer Rest}` ? Expected<'<name>', Rest> : Expected<'\'(\'', T>;
 
 /** `global` is only a keyword in front of a declaration, so programs that use it as a name still work. */
 type GlobalStatement<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
@@ -869,15 +934,15 @@ type GlobalStatement<T, Code, Scope extends string, Stack, St extends State, F e
 
 type DeclareGlobals<Scope extends string, Names> =
 	Names extends [infer Marked extends string, ...infer Rest]
-		? Marked extends `!${infer Name}` ? DeclareGlobals<`^!‹${Name}›=${DeclaredGlobal<Scope, Name>}¦${Scope}`, Rest>
-			: DeclareGlobals<`^‹${Marked}›=${DeclaredGlobal<Scope, Marked>}¦${Scope}`, Rest>
+		? DeclaredGlobal<Scope, Unmarked<Marked>> extends infer Variable extends string
+			? DeclareGlobals<`^${Marked extends `!${string}` ? '!' : ''}‹${Unmarked<Marked>}›=${Variable}¦${Scope}`, Rest> : never
 		: Scope;
 
 type AssignGlobals<Names, Values, Code, Scope, St extends State, T> =
 	Names extends [infer Marked extends string, ...infer Rest]
 		? TakeValue<Values> extends [infer Value, infer Others]
 			? DeclaredGlobal<Scope, Unmarked<Marked>> extends infer Variable extends string
-				? Assigned<St[0], Scope, Unmarked<Marked>, GlobalName<Variable>> extends infer Changed extends string
+				? Assigned<St[0], Scope, Unmarked<Marked>, GlobalName<Variable, Unmarked<Marked>>> extends infer Changed extends string
 					? AssignGlobals<Rest, Others, AssignCode<Variable, Value, Code, T>, Scope, [Changed, St[1], St[2], St[3]], T>
 					: never
 				: never
@@ -931,31 +996,38 @@ type LabelScope<After, Scope> =
 type SkippedName<Added, Name = never> =
 	Added extends `${string}‹${infer Next}›=${string}¦${infer Rest}` ? SkippedName<Rest, Next> : Name;
 
-type FindLabel<Name extends string, Stack, Scope extends string, T, Targets, Label extends string = LabelName<Name, Stack>> =
-	Extract<Targets, ['label', Label, string]> extends infer Found
+/** Gives the label, and the part of the scope that the jump leaves. */
+type FindLabel<Name extends string, Stack, Scope extends string, T, Targets, From = Scope, Label extends string = LabelName<Name, Stack>> =
+	Extract<Targets, ['label', Label, string, string, string]> extends infer Found
 		? [Found] extends [never]
-			? Stack extends [unknown, unknown, infer Outside extends string, unknown, unknown, infer Outer] ? FindLabel<Name, Outer, Outside, T, Targets>
-				: SyntaxError<`no visible label '${Name}' for goto`, T>
-			: Found extends ['label', Label, `${infer Added}${Scope}`]
-				? [SkippedName<Added>] extends [never] ? Label : SyntaxError<`<goto ${Name}> jumps into the scope of '${SkippedName<Added>}'`, T>
-				: Label
+			? Stack extends [unknown, unknown, infer Outside extends string, unknown, unknown, infer Outer] ? FindLabel<Name, Outer, Outside, T, Targets, From>
+				: SyntaxError<`no visible label '${Name}' for <goto> at line ¤`, T>
+			: Found extends ['label', Label, `${infer Added}${Scope}`, string, infer After]
+				? [SkippedName<Added>] extends [never] ? [Label, Left<From, Scope>]
+					: SyntaxError<`<goto ${Name}> at line ¤ jumps into the scope of '${SkippedName<Added>}'`, T, SkipLabels<After>>
+				: Found extends ['label', Label, string, infer There extends string, string] ? [Label, Left<From, Scope extends `${string}${There}` ? There : Scope>] : never
 		: never;
+
+/** Lua goes past the labels and semicolons that are after a label before it looks at the jumps to it. */
+type SkipLabels<T> = T extends `;¦${infer Rest}` | `::¦‹${string}›¦::¦${infer Rest}` ? SkipLabels<Rest> : T;
+
+type Left<Scope, Outer extends string> = Scope extends `${infer Inner}${Outer}` ? Inner : '';
 
 /** Check all jumps before linking, including ones in functions that are never called. */
 type ResolveJumps<Blocks, Targets = Blocks extends [unknown, unknown, infer Next] ? Next : never> =
 	Blocks extends [infer Id, infer Code, infer Next]
 		? Next extends ['goto', infer Name extends string, infer Stack, infer Scope extends string, infer T]
-			? FindLabel<Name, Stack, Scope, T, Targets> extends infer To ? To extends string ? [Id, Code, To] : To : never
-			: Next extends ['label', infer Label, string] ? [Id, Code, Label] : Blocks
+			? FindLabel<Name, Stack, Scope, T, Targets> extends infer To ? To extends [infer Label extends string, infer Inner] ? [Id, CloseIn<Inner, Code, T>, Label] : To : never
+			: Next extends ['label', infer Label, string, string, string] ? [Id, Code, Label] : Blocks
 		: never;
 
 /** If several jumps fail, report the first one in source order. */
 type FirstJumpError<T, Errors> =
 	T extends `${string}goto¦${infer Rest}`
-		? Extract<Errors, SyntaxError<string, `goto¦${Rest}`>> extends infer Here ? [Here] extends [never] ? FirstJumpError<Rest, Errors> : Here : never
+		? Extract<Errors, SyntaxError<string, `goto¦${Rest}`, unknown>> extends infer Here ? [Here] extends [never] ? FirstJumpError<Rest, Errors> : Here : never
 		: never;
 
-type Linked<Blocks, Names, Scope, Tokens, Errors = Extract<Blocks, SyntaxError<string, unknown>>> =
+type Linked<Blocks, Names, Scope, Tokens, Errors = Extract<Blocks, AnyError>> =
 	[Errors] extends [never] ? [LinkAll<Blocks & Fact, BoxesOf<Names> | ChangingGlobals<Names>>, Scope] : FirstJumpError<Tokens, Errors>;
 
 /** Table stores cannot change unboxed locals, even through __newindex. */
@@ -994,14 +1066,19 @@ type LinkBoxed<Operator, Key extends string, A, Next, B, Position> =
 
 /** Builtins that the program replaces are ordinary globals. */
 type ReplacedScope<Names, Scope extends string> =
-	Names extends `${string}a:${infer Name};${infer Rest}` ? ReplacedScope<Rest, `‹${Name}›=⟨:${Name}⟩¦${Scope}`> : Scope;
+	Names extends `${string}a:${infer Name};${infer Rest}`
+		? ReplacedScope<Rest, Name extends '_ENV' ? `‹_ENV›=‹_ENV›¦${Scope}` : `‹${Name}›=⟨{0."${Name}⟩¦${Scope}`>
+		: Scope;
 
-/** Gives the blocks and the scope that all of it is in, or a syntax error. */
-export type Parse<Tokens, Scope extends string = '||'> =
-	Statements<Tokens, [], `‹...›¦${Scope}`, ['function', ''], ['', '1', never, '0']> extends infer Result
-		? Result extends SyntaxError<string, unknown> ? Result
+/**
+ * Gives the blocks and the scope that all of it is in, or a syntax error. Something else that runs together with a program
+ * has labels that start at `Id`, so that they are different ones, and `Entry` for the first one.
+ */
+export type Parse<Tokens, Scope extends string = Glue<'||', LibraryUses<Tokens>>, Id extends string = '1', Entry extends string = '0', Start = []> =
+	Statements<Tokens, Scope extends `${string}‹_ENV›${string}` ? ['box', ['‹_ENV›'], 0, 0, 0, Start] : Start, `‹...›¦${Scope}`, ['function', ''], ['', Id, never, Entry]> extends infer Result
+		? Result extends AnyError ? Result
 			: Result extends [unknown, infer Code, infer St extends State]
-				? St[0] extends `${string}a:${string}` ? Parse<Tokens, ReplacedScope<St[0], Scope>>
+				? St[0] extends `${string}a:${string}` ? Parse<Tokens, ReplacedScope<St[0], Scope>, Id, Entry, Start>
 					: Tokens extends `${string}${'goto' | '::'}¦${string}`
 						? Linked<ResolveJumps<St[2] | [St[3], Code, 'return']>, St[0], Scope, Tokens>
 						: [LinkAll<(St[2] | [St[3], Code, 'return']) & Fact, BoxesOf<St[0]> | ChangingGlobals<St[0]>>, Scope]

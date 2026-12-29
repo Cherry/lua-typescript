@@ -1,3 +1,4 @@
+import type { DecodeText, EncodeText, HasReserved } from './bytes.ts';
 import type {
 	FromTypes,
 	Input,
@@ -5,42 +6,40 @@ import type {
 	ToType,
 } from './convert.ts';
 import type { Text } from './evaluate.ts';
-import type { LineOf, Tokens } from './lexer.ts';
-import type { WrittenInLua } from './library.ts';
+import type { Tokens } from './lexer.ts';
+import type { BuiltinValue, LibraryHeap } from './library.ts';
 import type {
 	Machine,
 	Run,
 	Slice,
 	World,
 } from './machine.ts';
-import type { EmptyHeap, Pack, Reserved } from './memory.ts';
+import type { EmptyHeap, Pack } from './memory.ts';
 import type { Parse } from './parser.ts';
+import type { ErrorText } from './syntax.ts';
 
 export type { Input } from './convert.ts';
 
 /** A program that can be run a part at a time. */
 export type Program = [state: unknown, source: unknown];
 
-/** Puts what a program uses of the library that is written in Lua in front of it. */
-type Prepare<Source extends string, Names extends string = keyof WrittenInLua> =
-	Names extends keyof WrittenInLua ? Source extends `${string}${Names}${string}` ? `${WrittenInLua[Names]}${Source}` : Source : never;
+/** The strings in it are encoded one by one otherwise, which leaves less to go through. */
+type EncodeSource<Source extends string> = HasReserved<Source> extends true ? EncodeText<Source> : Source;
 
 type Load<Source extends string, Arguments> =
-	Source extends `${string}${Reserved}${string}`
-		? [['error', '"‹ › ⟨ ⟩ and ¦ cannot be used in a program', EmptyHeap, ''], Source]
-		: Parse<Tokens<Source>> extends infer Parsed
-			? Parsed extends [infer Blocks extends World[0], infer Scope]
-				? FromTypes<Arguments, Builtins<Scope>> extends [infer Values, infer Heap extends string]
-					? [Machine<Blocks['0'], `‹...›${Pack<Values>}¦`, Heap, [], [Blocks, '', [], []]>, Source]
-					: never
-				: Parsed extends ['!', infer Message extends string, infer Rest]
-					? [['error', `"line ${LineOf<Source, Rest>}: ${Message}`, EmptyHeap, ''], Source]
-					: never
-			: never;
+	Parse<Tokens<Source>> extends infer Parsed
+		? Parsed extends [infer Blocks extends World[0], infer Scope]
+			? FromTypes<Arguments, Builtins<Scope>> extends [infer Values, infer Heap extends string]
+				? [Machine<Blocks['0'], `${Scope extends `${string}‹_ENV›${string}` ? '‹_ENV›{0¦' : ''}‹...›${Pack<Values>}¦`, Heap, [], [Blocks, '', [], []]>, Source]
+				: never
+			: ErrorText<Parsed, Source, 'line '> extends infer Message extends string ? [['error', `"${Message}`, EmptyHeap, ''], Source] : never
+		: never;
 
-/** Builtins that the program replaces start out as globals with the builtin in it. */
+/** Builtins that the program replaces start out as globals with the builtin in it. The libraries it needs as tables are there too. */
 type Builtins<Scope, Heap extends string = EmptyHeap> =
-	Scope extends `${string}⟨${infer Name}⟩${infer Rest}` ? Builtins<Rest, `${Heap}${Name}⟩${Name}⟨`> : Heap;
+	Scope extends `${string}⟨{0."${infer Name}⟩${infer Rest}`
+		? BuiltinValue<Name> extends infer Value extends string ? Builtins<Rest, `${Heap}{0."${Name}⟩${Value}⟨`> : never
+		: Scope extends `${string}||${infer Uses}` ? Uses extends '' ? Heap : LibraryHeap<Uses> extends infer Cells extends string ? `${Heap}${Cells}` : never : never;
 
 /**
  * Starts a program without running it. The compiler allows 5 million instantiations for each statement, so a program
@@ -53,7 +52,7 @@ type Builtins<Scope, Heap extends string = EmptyHeap> =
  * ```
  */
 export type Start<Source extends string, Arguments extends readonly Input[] = []> =
-	IsWide<[Source, Arguments]> extends true ? [['unknown'], Source] : Load<Prepare<Source>, Arguments>;
+	true extends IsWide<Source> | IsWide<Arguments> ? [['unknown'], Source] : Load<EncodeSource<Source>, Arguments>;
 
 /** Runs up to 900 instructions for each element of `Slices`. */
 export type Resume<Loaded, Slices extends unknown[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]> =
@@ -70,17 +69,18 @@ type Finish<Loaded> = Loaded extends [infer State, infer Source] ? Run<State, So
 type Trim<Printed> = Printed extends `${infer Lines}\n` ? Lines : Printed;
 
 type OutputOf<State> =
-	State extends ['finished', unknown, unknown, infer Printed] ? Trim<Printed>
+	State extends ['finished', unknown, unknown, infer Printed] ? DecodeText<Trim<Printed>>
 		: State extends ['unknown'] ? string
-		: State extends ['error', infer Value, unknown, infer Printed extends string] ? `${Printed}error: ${Text<Value>}`
-		: State extends Machine<unknown, string, string, unknown, infer W extends World> ? `${W[1]}(still running)` : never;
+		: State extends ['error', infer Value, unknown, infer Printed extends string]
+			? Text<Value> extends infer Message extends string ? DecodeText<`${Printed}error: ${Message}`> : never
+			: State extends Machine<unknown, string, string, unknown, infer W extends World> ? DecodeText<`${W[1]}(still running)`> : never;
 
 type ValueOf<State> =
 	State extends ['finished', infer Values, infer Heap, unknown]
 		? Values extends [infer Value] ? ToType<Value, Heap>
 			: Values extends [] ? undefined
 			: { [Position in keyof Values]: ToType<Values[Position], Heap> }
-		: State extends ['error', infer Value, unknown, unknown] ? { error: Text<Value>; }
+		: State extends ['error', infer Value, unknown, unknown] ? { error: DecodeText<Text<Value>>; }
 		: State extends ['unknown'] ? unknown : { error: 'still running'; };
 
 /** What a program that was started has printed so far. */

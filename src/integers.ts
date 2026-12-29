@@ -3,6 +3,8 @@
  * in a program are a single digit this way, so most arithmetic is one step in a table. A table gives `string` for what
  * is not in it, which is how the long way is found without a check in front.
  */
+import type { FloatArithmetic } from './floats.ts';
+import type { Glue } from './strings.ts';
 import type {
 	Complement,
 	Difference,
@@ -56,7 +58,10 @@ export type Increment<N> =
 			: Next
 		: never;
 
-export type AddOne<N> = N extends `-${string}` ? Add<N, '1'> : Increment<N>;
+/** The compiler copies a union of templates every time it is used, unless it has a name. It only gets one from `|`. */
+type NotNatural = `${'-' | '.'}${string}` | never;
+
+export type AddOne<N> = N extends NotNatural ? N extends `.${string}` ? FloatArithmetic<'+', N, '.1_0'> : Add<N, '1'> : Increment<N>;
 
 export type SubtractOne<N> =
 	PreviousDigit[N & string] extends infer Previous ? string extends Previous ? Add<N, '-1'> : Previous : never;
@@ -85,29 +90,34 @@ type SubtractDigits<A, B, Total extends string = ''> =
 
 type DifferenceOf<A, B> =
 	SubtractDigits<A, B> extends infer Result
-		? Result extends '<' ? `-${SubtractDigits<B, A>}` : Result
+		? Result extends '<' ? Glue<'-', SubtractDigits<B, A>> : Result
 		: never;
 
 export type Negate<N> = N extends '0' ? '0' : N extends `-${infer Digits}` ? Digits : `-${N & string}`;
 
+/*
+ * The compiler works out as much as it can of every type that is written down, even when nothing uses it. It stops at the
+ * first question about a parameter, so asking whether that is zero here saves a lot of work for all of the types that
+ * calculate something.
+ */
 export type Add<A, B> =
-	Sum[A & string][B & string] extends infer Total
-		? string extends Total ? AddLong<A, B> : Total
+	A extends '0' ? B
+		: Sum[A & string][B & string] extends infer Total ? string extends Total ? AddLong<A, B> : Total
 		: never;
 
 export type AddLong<A, B> =
 	A extends `-${infer DigitsA}`
-		? B extends `-${infer DigitsB}` ? `-${AddDigits<DigitsA, DigitsB>}` : DifferenceOf<B, DigitsA>
+		? B extends `-${infer DigitsB}` ? Glue<'-', AddDigits<DigitsA, DigitsB>> : DifferenceOf<B, DigitsA>
 		: B extends `-${infer DigitsB}` ? DifferenceOf<A, DigitsB> : AddDigits<A, B>;
 
 export type Subtract<A, B> =
-	Difference[A & string][B & string] extends infer Total
-		? string extends Total ? SubtractLong<A, B> : Total
+	B extends '0' ? A
+		: Difference[A & string][B & string] extends infer Total ? string extends Total ? SubtractLong<A, B> : Total
 		: never;
 
 export type SubtractLong<A, B> =
 	A extends `-${infer DigitsA}`
-		? B extends `-${infer DigitsB}` ? DifferenceOf<DigitsB, DigitsA> : `-${AddDigits<DigitsA, B>}`
+		? B extends `-${infer DigitsB}` ? DifferenceOf<DigitsB, DigitsA> : Glue<'-', AddDigits<DigitsA, B>>
 		: B extends `-${infer DigitsB}` ? AddDigits<A, DigitsB> : DifferenceOf<A, B>;
 
 /** Compares from the lowest digit up, so the last difference it sees is the one that counts. */
@@ -150,24 +160,25 @@ type MultiplyNatural<A, B> =
 				: never
 			: never;
 
-type MultiplyDigits<A, B, Shift extends string = '', Total = ''> =
+/** The lowest digit of the total is done after each digit of B. */
+type MultiplyDigits<A, B, Done extends string = '', Total extends string = ''> =
 	B extends `${infer First}${infer Rest}`
-		? First extends '0'
-			? MultiplyDigits<A, Rest, `${Shift}0`, Total>
-			: MultiplyDigits<A, Rest, `${Shift}0`, Total extends '' ? `${Shift}${MultiplyDigit<A, First>}` : AddDigits<Total, `${Shift}${MultiplyDigit<A, First>}`>>
-		: Total;
+		? (First extends '0' ? Total : Total extends '' ? MultiplyDigit<A, First> : AddDigits<Total, MultiplyDigit<A, First>>) extends infer Sum extends string
+			? Sum extends `${infer Low}${infer High}` ? MultiplyDigits<A, Rest, `${Done}${Low}`, High> : MultiplyDigits<A, Rest, `${Done}0`>
+			: never
+		: `${Done}${Total}`;
 
 export type Multiply<A, B> =
-	Product[A & string][B & string] extends infer Total
-		? string extends Total ? MultiplyLong<A, B> : Total
+	A extends '0' ? '0'
+		: Product[A & string][B & string] extends infer Total ? string extends Total ? MultiplyLong<A, B> : Total
 		: never;
 
 export type MultiplyLong<A, B> =
 	A extends '0' ? '0'
 		: B extends '0' ? '0'
 		: A extends `-${infer DigitsA}`
-			? B extends `-${infer DigitsB}` ? MultiplyNatural<DigitsA, DigitsB> : `-${MultiplyNatural<DigitsA, B> & string}`
-			: B extends `-${infer DigitsB}` ? `-${MultiplyNatural<A, DigitsB> & string}` : MultiplyNatural<A, B>;
+			? B extends `-${infer DigitsB}` ? MultiplyNatural<DigitsA, DigitsB> : Glue<'-', MultiplyNatural<DigitsA, B>>
+			: B extends `-${infer DigitsB}` ? Glue<'-', MultiplyNatural<A, DigitsB>> : MultiplyNatural<A, B>;
 
 /** Divides `High * 100 + Low`, where High is less than the divisor. What is left of the hundreds is added to Low. */
 type DivideTwoDigits<High extends string, Low extends string, B extends string, Quotient extends string = '0'> =
@@ -203,8 +214,17 @@ type DivideReversed<Digits, B extends string, Quotient extends string = '', Rema
 		: [TrimZeros<Quotient>, Remainder];
 
 /** The divisor times 64, 32, 16, 8, 4, 2 and 1, together with those numbers. */
-type Multiples<B, Values = ['1', '2', '4', '8', 'G', 'W', 'Å'], Result = []> =
-	Values extends [infer Value, ...infer Rest] ? Multiples<AddDigits<B, B>, Rest, [B, Value, Result]> : Result;
+type Multiples<B> =
+	AddDigits<B, B> extends infer Two
+		? AddDigits<Two, Two> extends infer Four
+			? AddDigits<Four, Four> extends infer Eight ? MoreMultiples<Eight, [Four, '4', [Two, '2', [B, '1', []]]]> : never
+			: never
+		: never;
+
+type MoreMultiples<Eight, Others> =
+	AddDigits<Eight, Eight> extends infer Sixteen
+		? AddDigits<Sixteen, Sixteen> extends infer Half ? [AddDigits<Half, Half>, 'Å', [Half, 'W', [Sixteen, 'G', [Eight, '8', Others]]]] : never
+		: never;
 
 /** How many times the divisor goes into A, which is less than 100, and what is left. */
 type DivideOnce<A, List, Quotient extends string = '0'> =
@@ -219,14 +239,21 @@ type DivideByLong<Digits, List, Quotient extends string = '', Remainder extends 
 		? DivideOnce<Remainder extends '0' ? First : `${First}${Remainder}`, List> extends [infer Digit extends string, infer Left extends string]
 			? DivideByLong<Rest, List, `${Digit}${Quotient}`, Left>
 			: never
-		: [TrimZeros<Quotient>, Remainder];
+		: [Quotient extends '' ? '0' : TrimZeros<Quotient>, Remainder];
+
+/** The divisor does not go into fewer digits than it has, so all but one of those can start as the remainder. */
+type SkipDigits<Digits, B, List, Remainder extends string = ''> =
+	B extends `${string}${infer RestB}`
+		? RestB extends '' ? DivideByLong<Digits, List, '', Remainder>
+			: Digits extends `${infer First}${infer Rest}` ? SkipDigits<Rest, RestB, List, `${First}${Remainder}`> : ['0', Remainder]
+		: never;
 
 /** Zeros at the end of the divisor only move digits to the remainder. */
-type DivideNatural<A, B, Moved extends string = ''> =
+export type DivideNatural<A, B, Moved extends string = ''> =
 	B extends '1' ? [A, Moved extends '' ? '0' : TrimZeros<Moved>]
 		: [A, B] extends [`${infer First}${infer RestA}`, `0${infer RestB}`]
 			? RestA extends '' ? ['0', TrimZeros<`${Moved}${First}`>] : DivideNatural<RestA, RestB, `${Moved}${First}`>
-			: (B extends `${infer Digit}${infer More}` ? More extends '' ? DivideByDigit<A, Digit> : DivideByLong<Reverse<A>, Multiples<B>> : never) extends [infer Quotient, infer Left extends string]
+			: (B extends `${infer Digit}${infer More}` ? More extends '' ? DivideByDigit<A, Digit> : SkipDigits<Reverse<A>, B, Multiples<B>> : never) extends [infer Quotient, infer Left extends string]
 				? [Quotient, TrimZeros<`${Moved}${Left}`>]
 				: never;
 
@@ -245,8 +272,8 @@ type DivideBoth<A, B> =
 			: DivideNatural<A, B>;
 
 export type Divide<A, B> =
-	Division[A & string][B & string] extends infer Both
-		? string extends Both ? DivideLong<A, B> : Both extends `${infer Quotient}${string}` ? Quotient : never
+	B extends '1' ? A
+		: Division[A & string][B & string] extends infer Both ? string extends Both ? DivideLong<A, B> : Both extends `${infer Quotient}${string}` ? Quotient : never
 		: never;
 
 type First<Both> = Both extends [infer Quotient, unknown] ? Quotient : never;
@@ -255,7 +282,7 @@ type Last<Both> = Both extends [unknown, infer Left] ? Left : never;
 /** The table has every single digit that is not lower than the one it is divided by. */
 export type DivideLong<A, B> =
 	B extends Digit
-		? B extends '0' ? '!attempt to perform \'n//0\''
+		? B extends '0' ? '!attempt to divide by zero'
 			: A extends Digit ? '0'
 			: A extends `-${string}` ? First<DivideBoth<A, B>>
 			: B extends '1' ? A
@@ -271,7 +298,7 @@ export type Modulo<A, B> =
 
 export type ModuloLong<A, B> =
 	B extends Digit
-		? B extends '0' ? '!attempt to perform \'n%%0\''
+		? B extends '0' ? '!attempt to perform \'n%0\''
 			: A extends Digit ? A
 			: A extends `-${string}` ? Last<DivideBoth<A, B>>
 			: Last<DivideByDigit<A, B>>

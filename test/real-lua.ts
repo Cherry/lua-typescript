@@ -17,14 +17,20 @@ function print(...)
 end
 io.write = function(...)
 	for i = 1, select("#", ...) do lines[#lines + 1] = string.rep(select(i, ...), 1) end
+	return io.stdout
 end
-assert(load(...))()
+assert(load(..., "=line"))()
 return table.concat(lines)
 `;
 
 /** Each program gets a Lua of its own, so that they cannot see each other's globals. */
 export function realLua(source: string): string {
-	const load = new LuaVM(wasm).global('load') as (chunk: string) => (source: string) => string;
-	const run = load(RUN);
-	return run(source).replace(/\n$/, '');
+	const load = new LuaVM(wasm).global('load') as (chunk: string, name: string) => (source: string) => string;
+	const run = load(RUN, '=harness');
+	return run(source)
+		// lines are shown as `line 1` here, since there is no file
+		.replaceAll(/\bline:(?=\d)/g, 'line ')
+		// programs do not see what runs them
+		.replaceAll(/\n\tharness:\d+: in main chunk/g, '\n\t[C]: in ?')
+		.replace(/\n$/, '');
 }

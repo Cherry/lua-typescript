@@ -3,8 +3,10 @@
  * A removed key leaves the cell `{5!key` behind, which marks its place for loops that remove keys as they go.
  */
 import type { Evaluate } from './evaluate.ts';
+import type { ToKey } from './floats.ts';
 import type { Increment, SubtractOne } from './integers.ts';
 import type { WriteHeap } from './memory.ts';
+import type { Glue } from './strings.ts';
 
 /** Gives the number of a new thing, and the heap for the one after it. */
 export type Allocate<Heap> = Heap extends `${infer Id}⟨${infer Cells}` ? [Id, `${Increment<Id>}⟨${Cells}`] : never;
@@ -36,26 +38,35 @@ type Settle<Table extends string, Count, Heap extends string> =
 		? Settle<Table, SubtractOne<Count>, `${Before}⟨${After}`>
 		: WriteHeap<Heap, `${Table}#`, Count & string>;
 
+/** Errors, and floats, which are the same key as an integer when they are whole. */
+export type UnusualKey = `${'!' | '.'}${string}` | 'nil';
+
+type NotStored = 'nil' | `!${string}`;
+
 /** The heap after `Table[Key] = Value`, or an error. */
 export type SetIndex<Heap extends string, Table extends string, Key extends string, Value extends string> =
 	Heap extends `${infer Before}⟨${Table}.${Key}⟩${string}⟨${infer After}`
-		? Value extends 'nil' ? Remove<`${Before}⟨${Table}!${Key}⟩⟨${After}`, Table, Key>
-			: Value extends `!${string}` ? Value
+		? Value extends NotStored
+			? Value extends 'nil' ? Remove<`${Before}⟨${Table}!${Key}⟩⟨${After}`, Table, Key> : Value
 			: `${Before}⟨${Table}.${Key}⟩${Value}⟨${After}`
 		: Value extends `!${string}` ? Value
 		: Table extends `{${string}`
-			? Key extends `!${string}` ? Key
-				: Heap extends `${string}⟨${Table}^⟩${string}` ? Insert<Heap, Table, Key, Value, 'metatable'>
+			? Heap extends `${string}⟨${Table}^⟩${string}` ? HasNewIndex<Heap, Table> extends true ? NewIndex<Heap, Table, Key, Value> : Insert<Heap, Table, Key, Value>
 				: Insert<Heap, Table, Key, Value>
-			: NotATable<Table, Key>;
+			: NotATable<Table>;
+
+/** The error is what makes the machine look for `__newindex`. A whole float can still be a key that is there. */
+type NewIndex<Heap extends string, Table extends string, Key extends string, Value extends string> =
+	Key extends `!${string}` ? Key
+		: ToKey<Key> extends infer Same extends string ? Heap extends `${string}⟨${Table}.${Same}⟩${string}` ? SetIndex<Heap, Table, Same, Value> : '!attempt to use __newindex' : never;
 
 /** The same without looking for `__newindex`. */
 export type SetRaw<Heap extends string, Table extends string, Key extends string, Value extends string> =
 	Heap extends `${string}⟨${Table}.${Key}⟩${string}` ? SetIndex<Heap, Table, Key, Value> : Insert<Heap, Table, Key, Value>;
 
-type NotATable<Value extends string, Key> =
+type NotATable<Value extends string> =
 	Value extends `!${string}` ? Value
-		: `!attempt to index a ${KindOf<Value>} value${Key extends `"${infer Name}` ? ` (field '${Name}')` : ''}`;
+		: `!attempt to index a ${KindOf<Value>} value`;
 
 type KindOf<Value> =
 	Value extends 'nil' ? 'nil'
@@ -66,11 +77,10 @@ type KindOf<Value> =
 /** `Table[#Table + 1] = Value`. The machine goes the usual way for tables with a metatable. */
 export type Append<Heap extends string, Table extends string, Value extends string> =
 	Heap extends `${infer Before}⟨${Table}#⟩${infer Count}⟨${infer After}`
-		? Value extends `!${string}` ? Value
-			: Heap extends `${string}⟨${Table}^⟩${string}` ? '!attempt to use a metatable'
-			: Value extends 'nil' ? Heap
+		? Heap extends `${string}⟨${Table}^⟩${string}` ? '!attempt to use a metatable'
+			: Value extends NotStored ? Value extends 'nil' ? Heap : Value
 			: Increment<Count> extends infer Key extends string
-				? Grow<Table, Key, `${Before}⟨${Table}#⟩${Key}${Place<`⟨${After}`, Table, Key, Value>}`>
+				? Grow<Table, Key, Glue<`${Before}⟨${Table}#⟩`, Key, Place<`⟨${After}`, Table, Key, Value>>>
 				: never
 		: Table extends `!${string}` ? Table : `!attempt to get length of a ${KindOf<Table>} value`;
 
@@ -87,17 +97,19 @@ export type SetKeys<Heap, Table extends string, Pairs, Variables, Before, Values
 			: never
 		: Heap;
 
-/** Adds a key. The error for a table with `__newindex` is what makes the machine look for that. */
-type Insert<Heap extends string, Table extends string, Key extends string, Value extends string, Kind = 'plain'> =
-	Heap extends `${infer Before}⟨${Table}#⟩${infer Count}⟨${infer After}`
-		? Kind extends 'metatable'
-			? HasNewIndex<Heap, Table> extends true ? '!attempt to use __newindex' : Insert<Heap, Table, Key, Value>
-			: Value extends 'nil' ? Heap
-			: Key extends 'nil' ? '!index is nil'
-			: Increment<Count> extends Key
-				? Grow<Table, Key, `${Before}⟨${Table}#⟩${Key}${Place<`⟨${After}`, Table, Key, Value>}`>
+/** Adds a key that is not there, unless the value is `nil`. */
+type Insert<Heap extends string, Table extends string, Key extends string, Value extends string> =
+	Key extends UnusualKey
+		? Key extends 'nil' ? '!table index is nil'
+			: Key extends '.nan' | '.-nan' ? '!table index is NaN'
+			: Key extends `!${string}` ? Key
+			: ToKey<Key> extends infer Same extends string ? Same extends Key ? Value extends 'nil' ? Heap : Place<Heap, Table, Key, Value> : SetRaw<Heap, Table, Same, Value> : never
+		: Value extends 'nil' ? Heap
+		: Heap extends `${infer Before}⟨${Table}#⟩${infer Count}⟨${infer After}`
+			? Increment<Count> extends Key
+				? Grow<Table, Key, Glue<`${Before}⟨${Table}#⟩`, Key, Place<`⟨${After}`, Table, Key, Value>>>
 				: Place<Heap, Table, Key, Value>
-		: never;
+			: never;
 
 type HasNewIndex<Heap, Table extends string> =
 	Heap extends `${string}⟨${Table}^⟩${infer Metatable}⟨${string}`
@@ -124,13 +136,13 @@ type Shrink<Heap extends string, Table extends string, Count> =
 			? WriteHeap<Heap, `${Table}#`, Count & string>
 			: Shrink<Heap, Table, SubtractOne<Count>>;
 
-/** The key and value after `Key`, in the order they were added. */
+/** The key and value after `Key`, in the order they were added, or an error when there is no such key. */
 export type Next<Heap, Table extends string, Key extends string> =
 	Key extends 'nil'
 		? FirstOf<Heap, Table>
 		: Heap extends `${string}⟨${Table}.${Key}⟩${infer After}` ? FirstOf<`⟨${After}`, Table>
 		: Heap extends `${string}⟨${Table}!${Key}⟩${infer After}` ? FirstOf<`⟨${After}`, Table>
-		: ['nil'];
+		: '!¦"invalid key to \'next\'';
 
 /** Constructors keep a cell for each `nil` between other values, and those do not count. */
 type FirstOf<Cells, Table extends string> =
