@@ -10,7 +10,7 @@
  * - tables, which `heap.ts` is about
  * - functions, as `⟨(5⟩#label@variables`, with the label of the first block and what the function captured
  * - boxes, as `⟨&5⟩value`, for variables that closures share, which then have `&5` as their value
- * - global variables, as `⟨:name⟩value`
+ * - global variables, as `⟨{0."name⟩value`, which makes them the fields of a table
  */
 export type Read<Variables, Name extends string> = Variables extends `${string}${Name}${infer Value}¦${string}` ? Value : 'nil';
 
@@ -25,9 +25,6 @@ export type WriteHeap<Heap extends string, Key extends string, Value extends str
 	Heap extends `${infer Before}⟨${Key}⟩${string}⟨${infer After}`
 		? `${Before}⟨${Key}⟩${Value}⟨${After}`
 		: `${Heap}${Key}⟩${Value}⟨`;
-
-/** Characters that memory gives a meaning to, which programs therefore cannot contain. */
-export type Reserved = '‹' | '›' | '⟨' | '⟩' | '¦';
 
 /** Several values in one cell, like the values of `...`. */
 export type Pack<Values, Packed extends string = ''> =

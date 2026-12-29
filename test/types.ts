@@ -48,29 +48,29 @@ export type Unknown = [
 ];
 
 export type Syntax = [
-	Expect<Same<Lua<'return "\\u{}"'>, 'error: line 1: invalid escape sequence'>>,
-	Expect<Same<Lua<'return "\\xGG"'>, 'error: line 1: invalid escape sequence'>>,
-	Expect<Same<Lua<'return [=====oops'>, 'error: line 1: invalid long string delimiter'>>,
-	Expect<Same<Lua<'return "a\nb\\t"'>, 'error: line 1: unfinished string'>>,
+	Expect<Same<Lua<'return "\\u{}"'>, 'error: line 1: hexadecimal digit expected near \'"\\u{}\''>>,
+	Expect<Same<Lua<'return "\\xGG"'>, 'error: line 1: hexadecimal digit expected near \'"\\xG\''>>,
+	Expect<Same<Lua<'return [=====oops'>, 'error: line 1: invalid long string delimiter near \'[=====\''>>,
+	Expect<Same<Lua<'return "a\nb\\t"'>, 'error: line 1: unfinished string near \'"a\''>>,
 	Expect<Same<Lua<'print([======[a\rb\r\nc\n\rd]======])'>, 'a\nb\nc\nd'>>,
-	Expect<Same<Lua<'print(1)\rprint(2)\r\nprint(3)\n\rgoto missing'>, 'error: line 4: no visible label \'missing\' for goto'>>,
+	Expect<Same<Lua<'print(1)\rprint(2)\r\nprint(3)\n\rgoto missing'>, 'error: line 4: no visible label \'missing\' for <goto> at line 4'>>,
 	Expect<Same<Eval<'local\vx\f= 4 return x'>, 4>>,
 	Expect<Same<Lua<'local function f(...t) t.n = nil return ... end f()'>, 'error: line 1: vararg table has no proper \'n\''>>,
-	Expect<Same<Lua<'local function f(a b) end'>, 'error: line 1: \'name\' expected in a list of parameters'>>,
-	Expect<Same<Lua<'local function f(a,) end'>, 'error: line 1: \'name\' expected in a list of parameters'>>,
+	Expect<Same<Lua<'local function f(a b) end'>, 'error: line 1: \')\' expected near \'b\''>>,
+	Expect<Same<Lua<'local function f(a,) end'>, 'error: line 1: <name> or \'...\' expected near \')\''>>,
 	Expect<Same<Lua<'global x <close>'>, 'error: line 1: global variables cannot be to-be-closed'>>,
 	Expect<Same<Lua<'global <close> *'>, 'error: line 1: global variables cannot be to-be-closed'>>,
 	Expect<Same<Lua<'local a <close>, b <close> = nil, nil'>, 'error: line 1: multiple to-be-closed variables in local list'>>,
-	Expect<Same<Lua<'print(2 ^ 3)'>, 'error: line 1: \'^\' makes floats, which are not supported'>>,
-	Expect<Same<Lua<'goto one goto two'>, 'error: line 1: no visible label \'one\' for goto'>>,
-	Expect<Same<Lua<'local function f() goto out end ::out::'>, 'error: line 1: no visible label \'out\' for goto'>>,
-	Expect<Same<Lua<'if false then goto x else ::x:: end'>, 'error: line 1: no visible label \'x\' for goto'>>,
-	Expect<Same<Lua<'do local x goto a end local x, y = 1, 2 ::a:: print(x)'>, 'error: line 1: <goto a> jumps into the scope of \'x\''>>,
-	Expect<Same<Lua<'repeat goto a local i = 1 ::a:: until true'>, 'error: line 1: <goto a> jumps into the scope of \'i\''>>,
+	Expect<Same<Lua<'print(2 ^ 3, 2 ^ 0.5)'>, '8.0\t1.4142135623730951'>>,
+	Expect<Same<Lua<'goto one goto two'>, 'error: line 1: no visible label \'one\' for <goto> at line 1'>>,
+	Expect<Same<Lua<'local function f() goto out end ::out::'>, 'error: line 1: no visible label \'out\' for <goto> at line 1'>>,
+	Expect<Same<Lua<'if false then goto x else ::x:: end'>, 'error: line 1: no visible label \'x\' for <goto> at line 1'>>,
+	Expect<Same<Lua<'do local x goto a end local x, y = 1, 2 ::a:: print(x)'>, 'error: line 1: <goto a> at line 1 jumps into the scope of \'x\''>>,
+	Expect<Same<Lua<'repeat goto a local i = 1 ::a:: until true'>, 'error: line 1: <goto a> at line 1 jumps into the scope of \'i\''>>,
 ];
 
 export type Errors = [
-	Expect<Same<Lua<'print(1)\nprint(nothing.here)'>, '1\nerror: line 2: attempt to index a nil value (field \'here\')'>>,
+	Expect<Same<Lua<'print(1)\nprint(nothing.here)'>, '1\nerror: line 2: attempt to index a nil value (global \'nothing\')'>>,
 	Expect<Same<Eval<'local x = nil\nx()'>, { error: 'line 2: attempt to call a nil value (local \'x\')'; }>>,
 	Expect<Same<Lua<'local x = = 1'>, 'error: line 1: unexpected symbol near \'=\''>>,
 	Expect<Same<Lua<'\n\nif true then'>, 'error: line 3: \'end\' expected near <eof>'>>,
@@ -83,10 +83,10 @@ export type Errors = [
 	Expect<Same<Lua<'global x\nfunction y() end'>, 'error: line 2: variable \'y\' not declared'>>,
 	Expect<Same<Lua<'global <const> *\nfunction y() end'>, 'error: line 2: attempt to assign to const variable \'y\''>>,
 	Expect<Same<Lua<'global x = 1\nglobal x = 2'>, 'error: line 2: global \'x\' already defined'>>,
-	Expect<Same<Lua<'print(1 / 2)'>, 'error: line 1: \'/\' makes floats, which are not supported'>>,
-	Expect<Same<Lua<'::a::\n::a::'>, 'error: line 2: label \'a\' already defined'>>,
-	Expect<Same<Lua<'print(1)\ngoto nowhere'>, 'error: line 2: no visible label \'nowhere\' for goto'>>,
-	Expect<Same<Lua<'print("‹")'>, 'error: ‹ › ⟨ ⟩ and ¦ cannot be used in a program'>>,
+	Expect<Same<Lua<'print(1 / 2, 1 / 3)'>, '0.5\t0.33333333333333331'>>,
+	Expect<Same<Lua<'::a::\n::a::'>, 'error: line 2: label \'a\' already defined on line 2'>>,
+	Expect<Same<Lua<'print(1)\ngoto nowhere'>, 'error: line 2: no visible label \'nowhere\' for <goto> at line 2'>>,
+	Expect<Same<Lua<'print("‹")'>, '‹'>>,
 ];
 
 type Loaded = Start<'local n = 0 for i = 1, 600 do n = n + i end print(n) return n'>;

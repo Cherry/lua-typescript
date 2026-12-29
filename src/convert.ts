@@ -1,38 +1,45 @@
 /** Between Lua's values and TypeScript's types. */
+import type { DecodeText, EncodeText } from './bytes.ts';
 import type { Text } from './evaluate.ts';
+import type { FloatToType, ParseDecimal } from './floats.ts';
 import type { NewTable, SetIndex } from './heap.ts';
-import type { AddOne, FromText, ToText } from './integers.ts';
-import type { Reserved } from './memory.ts';
+import type {
+	AddOne,
+	FromText,
+	Negate,
+	ToText,
+} from './integers.ts';
 
 /** A sequence becomes a tuple, and any other table an object. Integers too large for `number` become a `bigint`. */
 export type ToType<Value, Heap> =
-	Value extends `"${infer Content}` ? Content
+	Value extends `"${infer Content}` ? DecodeText<Content>
 		: Value extends 'nil' ? undefined
 		: Value extends 'true' ? true
 		: Value extends 'false' ? false
 		: Value extends `{${string}` ? TableToType<Value, Heap>
 		: Value extends `${'(' | ':'}${string}` ? (...values: never[]) => unknown
+		: Value extends `.${string}` ? FloatToType<Value>
 		: ToText<Value> extends `${infer Integer extends number}` ? number extends Integer ? ToBigInt<Value> : Integer : ToBigInt<Value>;
 
 type ToBigInt<Value> = ToText<Value> extends `${infer Integer extends bigint}` ? Integer : never;
 
 type TableToType<Table extends string, Heap> =
 	Entries<Heap, Table> extends infer All extends [string, unknown]
-		? Heap extends `${string}⟨${Table}#⟩0⟨${string}`
-			? { [Entry in All as KeyToType<Entry[0]>]: Entry[1] }
-			: Exclude<All[0], `${number}`> extends never ? Sequence<Heap, Table, '1'> : { [Entry in All as KeyToType<Entry[0]>]: Entry[1] }
+		? [Heap extends `${string}⟨${Table}#⟩0⟨${string}` ? 0 : Exclude<All[0], `${number}`>] extends [never] ? Sequence<Heap, Table, '1'>
+			: { [Entry in All as KeyToType<Entry[0]>]: Entry[1] }
 		: never;
 
-type KeyToType<Key> = Key extends `"${infer Name}` ? Name : Text<Key> extends `${infer Position extends number}` ? Position : Text<Key>;
+type KeyToType<Key> =
+	(Key extends `"${infer Name}` ? DecodeText<Name> : Text<Key> extends `${infer Position extends number}` ? Position : Text<Key>) extends infer Shown extends string | number ? Shown : never;
 
 type Entries<Cells, Table extends string, All extends [string, unknown] = never, Heap = Cells> =
 	Cells extends `${string}⟨${Table}.${infer Key}⟩${infer Value}⟨${infer Rest}`
 		? Entries<`⟨${Rest}`, Table, All | [Key, ToType<Value, Heap>], Heap>
 		: All;
 
-type Sequence<Heap, Table extends string, Position extends string, Values extends unknown[] = []> =
-	Heap extends `${string}⟨${Table}.${Position}⟩${infer Value}⟨${string}`
-		? Sequence<Heap, Table, AddOne<Position> & string, [...Values, ToType<Value, Heap>]>
+type Sequence<Heap, Table extends string, Position, Values extends unknown[] = []> =
+	Heap extends `${string}⟨${Table}.${Position & string}⟩${infer Value}⟨${string}`
+		? Sequence<Heap, Table, AddOne<Position>, [...Values, ToType<Value, Heap>]>
 		: Values;
 
 /** What can be passed to a program. */
@@ -50,27 +57,34 @@ type WidePart<Type> =
 		: Type extends object ? { [Key in keyof Type]: WidePart<Type[Key]> }[keyof Type] : never;
 
 /** Gives a value and the heap with everything that is in it. */
-type FromType<Type, Heap extends string> =
-	Type extends string ? [Type extends `${string}${Reserved}${string}` ? '"?' : `"${Type}`, Heap]
-		: Type extends number | bigint ? [`${Type}` extends `-${infer Digits}` ? `-${FromText<Digits> & string}` : `${Type}` extends `${bigint}` ? FromText<`${Type}`> : 'nil', Heap]
-		: Type extends boolean ? [`${Type}`, Heap]
-		: Type extends null | undefined ? ['nil', Heap]
-		: Type extends readonly unknown[] ? FromTuple<Type, Heap>
-		: FromObject<Type, UnionToTuple<keyof Type>, NewTable<Heap, []>>;
+type FromType<Type, Heap> =
+	Type extends string ? EncodeText<Type> extends infer Content extends string ? [`"${Content}`, Heap] : never
+		: Type extends number | bigint
+			? [
+				`${Type}` extends `${bigint}` ? `${Type}` extends `-${infer Digits}` ? Negate<FromText<Digits>> : FromText<`${Type}`>
+					: `${Type}` extends `-${infer Digits}` ? ParseDecimal<Digits, '-'> : ParseDecimal<`${Type}`>,
+				Heap,
+			]
+			: Type extends boolean ? [`${Type}`, Heap]
+			: Type extends null | undefined ? ['nil', Heap]
+			: Type extends readonly unknown[] ? FromTuple<Type, Heap>
+			: FromObject<Type, UnionToTuple<keyof Type>, NewTable<Heap, []>>;
 
-type FromTuple<Types, Heap extends string> =
+type FromTuple<Types, Heap> =
 	FromTypes<Types, Heap> extends [infer Values, infer Heap2] ? NewTable<Heap2, Values> : never;
 
-export type FromTypes<Types, Heap extends string, Values extends unknown[] = []> =
+export type FromTypes<Types, Heap, Values extends unknown[] = []> =
 	Types extends readonly [infer Type, ...infer Rest]
-		? FromType<Type, Heap> extends [infer Value, infer Heap2 extends string] ? FromTypes<Rest, Heap2, [...Values, Value]> : never
+		? FromType<Type, Heap> extends [infer Value, infer Heap2] ? FromTypes<Rest, Heap2, [...Values, Value]> : never
 		: [Values, Heap];
 
 type FromObject<Type, Keys, Made> =
 	Made extends [infer Table extends string, infer Heap extends string]
 		? Keys extends [infer Key extends keyof Type & string, ...infer Rest]
 			? FromType<Type[Key], Heap> extends [infer Value extends string, infer Heap2 extends string]
-				? FromObject<Type, Rest, [Table, SetIndex<Heap2, Table, `"${Key}`, Value>]>
+				? EncodeText<Key> extends infer Name extends string
+					? SetIndex<Heap2, Table, `"${Name}`, Value> extends infer Changed ? FromObject<Type, Rest, [Table, Changed]> : never
+					: never
 				: never
 			: Made
 		: never;

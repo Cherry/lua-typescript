@@ -6,7 +6,7 @@
 import type { Evaluate } from './evaluate.ts';
 
 // Split comparisons at the operator so the two sides can be cached independently.
-type PureOperator = '+' | '-' | '*' | '//' | '%' | 'and' | 'or' | 'not' | 'negate' | '..' | '&' | '|' | '~' | '<<' | '>>' | 'complement';
+type PureOperator = '+' | '-' | '*' | '/' | '^' | '//' | '%' | 'and' | 'or' | 'not' | 'negate' | '..' | '&' | '|' | '~' | '<<' | '>>' | 'complement';
 
 /** These only look at the values that they get, and not at the tables that those can be. */
 type PureFunction = 'string.sub' | 'string.len' | 'string.rep' | 'string.upper' | 'string.lower' | 'string.reverse' | `math.${string}`;

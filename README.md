@@ -22,7 +22,7 @@ type Greeting = Lua<`
 // "1: hello, types\n2: hello, tables\n3: hello, you"
 ```
 
-It has closures, metatables with metamethods, coroutines, `goto`, bitwise operators, varargs, multiple results, proper tail calls, `pcall`, `table.sort` with your own comparison and errors with line numbers. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
+It has all of the syntax of Lua 5.5 and nearly all of its standard library: closures, metatables, coroutines, `goto`, `<close>`, floating-point numbers, string patterns, `string.format`, `load`, `require`, and the error messages of real Lua with their line numbers and variable names. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
 
 Please do not use this in production.
 
@@ -143,40 +143,42 @@ Fast for what it is. This is the check time, the best of three runs on one deskt
 
 | Program | Instantiations | tsc 6 | tsc 7 | tsrs | tsc-lua |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| (nothing) | 47,434 | 0.63 s | 0.05 s | 0.02 s | 0.47 s |
-| brainfuck | 297,002 | 1.06 s | 0.17 s | 0.06 s | 1.38 s |
-| factorial | 118,298 | 0.79 s | 0.08 s | 0.03 s | 0.78 s |
-| fizzbuzz | 74,164 | 0.69 s | 0.05 s | 0.02 s | 0.62 s |
-| hanoi | 135,136 | 0.80 s | 0.08 s | 0.03 s | 0.84 s |
-| life | 1,069,508 | 2.19 s | 0.52 s | 0.21 s | 3.50 s |
-| mandelbrot | 2,608,726 | 4.02 s | 1.11 s | 0.43 s | 8.47 s |
-| maze | 525,592 | 1.42 s | 0.27 s | 0.10 s | 2.05 s |
-| primes | 216,368 | 0.93 s | 0.12 s | 0.04 s | 1.07 s |
-| queens | 572,905 | 1.45 s | 0.27 s | 0.10 s | 1.98 s |
+| (nothing) | 47,174 | 0.77 s | 0.06 s | 0.03 s | 0.59 s |
+| brainfuck | 283,974 | 1.25 s | 0.16 s | 0.06 s | 1.25 s |
+| factorial | 118,161 | 0.92 s | 0.08 s | 0.04 s | 0.73 s |
+| fizzbuzz | 74,440 | 0.85 s | 0.06 s | 0.03 s | 0.60 s |
+| hanoi | 130,199 | 0.96 s | 0.09 s | 0.04 s | 0.75 s |
+| life | 885,031 | 2.44 s | 0.49 s | 0.20 s | 3.39 s |
+| mandelbrot | 1,848,988 | 3.78 s | 0.89 s | 0.34 s | 6.38 s |
+| maze | 448,426 | 1.57 s | 0.25 s | 0.10 s | 1.85 s |
+| primes | 193,750 | 1.05 s | 0.12 s | 0.05 s | 0.94 s |
+| queens | 474,547 | 1.56 s | 0.26 s | 0.10 s | 1.77 s |
 
 `node --run bench` measures it on yours.
 
 ## What is different from real Lua
 
-- Numbers are integers, without a size limit, so `factorial(50)` is exact. Floating-point numbers are unsupported. The `/` and `^` operators work through `__div` and `__pow` metamethods, but numeric division and powers that produce floats raise an error. Use `//` for floor division.
-- `string.find` only looks for plain text, and there are no other functions that take patterns.
-- Bitwise operators and hexadecimal literals work on 64 bits, like in Lua. All other arithmetic goes on past that.
-- There is no `require`, `load`, `os` or `utf8`, and no `__close`, `__gc` or `__mode`.
-- `<close>` is the same as `<const>`, since there is no `__close`.
-- `string.format` knows `%d`, `%i`, `%s` and `%%`, with widths.
-- `#` counts characters where Lua counts bytes. Numeric string escapes, `string.byte` and `string.char` support ASCII codes 0 through 127.
-- The characters `‹ › ⟨ ⟩ ¦` cannot be in a program, because the interpreter uses them for its memory.
-- Functions can be nested about 12 deep.
+- Integers have no size limit, so `factorial(50)` is exact. In real Lua they go around at 64 bits, which only bitwise operators and hexadecimal literals do here.
+- There is nothing outside of the type checker. Files cannot be opened, there is no input, `os.time()` without a table gives a fixed time, and `math.random` gives the same numbers every time. They are not the ones that real Lua gives for the same seed.
+- `require` finds what is in `package.preload` and `package.loaded`.
+- `math.sin` and the functions like it can differ from your computer's in the last digit.
+- Nothing is garbage collected, so `__gc` and `__mode` do nothing.
+- `debug` has `traceback`, `getinfo`, `getmetatable` and `setmetatable`, but it cannot look at local variables or upvalues. Calls that a tail call replaced are not in a traceback.
+- Characters above U+FFFF that are not emoji or mathematical letters print fine, but do not count as four bytes.
+- Errors start with `line 1:`, since there is no file name.
 
-Most of what is missing gives an error that says so.
+The compiler has limits of its own. Functions can be nested about 15 deep and tables about 40, one list can have about 1,000 elements, and some string functions stop at a few thousand characters. Real Lua allows 200 levels.
 
 ## How it works
 
 - **[Lexer](src/lexer.ts) and [parser](src/parser.ts).** Template literal types take the source apart, and the parser makes a list of instructions. Constants are folded, and every variable gets a name of its own.
 - **[Memory](src/memory.ts) is a string.** `‹x›5¦‹y›7¦` is two variables. Reading one is a single template match, which the compiler does natively, so it costs the same with 5 variables or 1,000. A tuple would cost an instantiation for each element.
 - **[Integers](src/integers.ts) are strings of digits in base 100, lowest first**, so arithmetic starts where the carry does and most numbers are a digit or two. 12 is `'C'` and 1,234 is `'YC'`. Everything comes from [generated tables](src/tables.ts) for single digits.
+- **[Floating-point numbers](src/floats.ts) are a whole number times a power of two**, so `0.1` is what it is in real Lua, and so is `0.1 + 0.2`.
+- **[Strings](src/bytes.ts) are bytes.** The ones that are not ASCII are braille characters on the inside, and become text again on the way out.
 - **[The machine](src/machine.ts) is one tail recursive type.** The compiler allows 1,000 tail calls in a row, so it stops after 900 instructions, gives its whole state as a type, and starts again from there.
-
+- **Some of the library is [written in Lua](src/natives.ts).** It is only parsed when a program calls it.
+- **[Names in errors](src/names.ts) are found afterwards.** When something fails, the instruction is looked at again to find which part of it did, so programs without errors do not pay for `(local 'x')`.
 - **[The optimizer](src/optimize.ts) looks for arithmetic on a few variables.** The compiler remembers what a type gave for the same arguments, so the second time it is only a lookup.
 
 The surprises on the way were about what the compiler puts off. Arguments that nothing reads yet pile up until they are too deep, so everything that changes goes through an `infer` first. A tuple with a type alias inside is not worked out until something reads it, and then again for each reader, so 20 functions in a row used to take 11 million instantiations. Working out the alias before it goes in the tuple makes that 72 thousand.

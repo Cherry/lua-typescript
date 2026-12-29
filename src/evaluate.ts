@@ -5,9 +5,10 @@
  * Every value is a string, and its first character says what it is:
  *
  * - integers are digits in base 100, lowest first, after an optional `-`
+ * - floats start with `.`, which `floats.ts` is about
  * - strings start with `"`
  * - tables are `{` and functions `(`, with their number on the heap, and coroutines `@`
- * - builtin functions are `:` and their name
+ * - builtin functions are `:` and their name, and the standard files `$` and a number
  * - `true`, `false` and `nil`
  * - errors start with `!`, and turn everything that uses them into an error
  */
@@ -20,6 +21,17 @@ import type {
 	Xor,
 } from './bits.ts';
 import type {
+	CompareNumbers,
+	DivideFloats,
+	FloatArithmetic,
+	FloatToText,
+	NegateFloat,
+	ToFloat,
+	ToInteger,
+	ToKey,
+} from './floats.ts';
+import type { UnusualKey } from './heap.ts';
+import type {
 	AddLong,
 	Compare,
 	DivideLong,
@@ -29,7 +41,8 @@ import type {
 	SubtractLong,
 	ToText,
 } from './integers.ts';
-import type { Pure, ToNumber } from './library.ts';
+import type { BuiltinName, Pure, ToNumber } from './library.ts';
+import type { Power } from './mathematics.ts';
 import type {
 	Pack,
 	Read,
@@ -37,7 +50,7 @@ import type {
 	Unpack,
 } from './memory.ts';
 import type { HandlerOf } from './metamethods.ts';
-import type { Length, TextCompare } from './strings.ts';
+import type { Glue, Length, TextCompare } from './strings.ts';
 import type {
 	Difference,
 	Division,
@@ -50,39 +63,61 @@ import type {
 
 export type Falsy = 'nil' | 'false';
 
-interface Kinds { '"': 'string'; '{': 'table'; '(': 'function'; ':': 'function'; '@': 'thread'; '!': 'error'; 'n': 'nil'; 't': 'boolean'; 'f': 'boolean'; }
+interface Kinds { '"': 'string'; '{': 'table'; '(': 'function'; ':': 'function'; '@': 'thread'; '!': 'error'; 'n': 'nil'; 't': 'boolean'; 'f': 'boolean'; '$': 'userdata'; }
 
 export type TypeOf<Value> =
 	Value extends `${infer First}${string}` ? First extends keyof Kinds ? Kinds[First] : 'number' : 'number';
 
-/** What `tostring` gives. */
+/** The tables that are there from the start have a name and no number. These are above those of most programs. */
+interface LibraryAddresses {
+	'0': 'f0000';
+	'package': 'f0001';
+	'loaded': 'f0002';
+	'preload': 'f0003';
+	'searchers': 'f0004';
+	'text': 'f0005';
+	'string': 'f0010';
+	'math': 'f0011';
+	'table': 'f0012';
+	'io': 'f0013';
+	'coroutine': 'f0014';
+	'utf8': 'f0015';
+	'os': 'f0016';
+	'debug': 'f0017';
+}
+
+/** What `tostring` gives without metamethods. */
 export type Text<Value> =
 	ToDecimal[Value & string] extends infer Decimal extends string
 		? string extends Decimal
 			? Value extends `"${infer Content}` ? Content
-				: TypeOf<Value> extends 'number' ? ToText<Value>
-				: Value extends `{${infer Id}` ? `table: 0x${ToText<Id>}`
-				: Value extends `(${infer Id}` ? `function: 0x${ToText<Id>}`
+				: TypeOf<Value> extends 'number' ? NumberToText<Value>
+				: Value extends `{${infer Id}` ? Glue<'table: 0x', Id extends keyof LibraryAddresses ? LibraryAddresses[Id] : ToText<Id>>
+				: Value extends `(${infer Id}` ? Glue<'function: 0x', ToText<Id>>
 				: Value extends `:${infer Name}` ? `function: builtin: ${Name}`
-				: Value extends `@${infer Id}` ? `thread: 0x${ToText<Id>}`
+				: Value extends `@${infer Id}` ? Glue<'thread: 0x', ToText<Id>>
+				: Value extends `$${infer Id}` ? `file (0x${Id})`
 				: Value & string
 			: Decimal
 		: never;
 
+export type NumberToText<Value> = Value extends `.${string}` ? FloatToText<Value> : ToText<Value>;
+
 /** Everything else that a value can be starts with one of these. */
-export type NotANumber = 'nil' | 'true' | 'false' | `${'"' | '{' | '(' | ':' | '@' | '!'}${string}`;
+export type NotAnInteger = 'nil' | 'true' | 'false' | `${'.' | '"' | '{' | '(' | ':' | '@' | '$' | '!'}${string}`;
 
 type Attempt<Action extends string, Value> = Value extends `!${string}` ? Value : `!attempt to ${Action} a ${TypeOf<Value>} value`;
 
-/** The error for the first operand that is not a number. */
+/** The error for the first operand that is not a number. Both have to be worked out before that. */
 type NotNumbers<A, B> =
 	A extends `!${string}` ? A
-		: TypeOf<A> extends 'number' ? Attempt<'perform arithmetic on', B> : Attempt<'perform arithmetic on', A>;
+		: B extends `!${string}` ? B
+		: Attempt<'perform arithmetic on', TypeOf<A> extends 'number' ? B : A>;
 
-/** For numbers of more than one digit, and for everything that is not a number. */
+/** For integers of more than one digit, and for everything that is not an integer. */
 type Arithmetic<Operator, A, B> =
-	A extends NotANumber ? ArithmeticOnOthers<Operator, A, B>
-		: B extends NotANumber ? ArithmeticOnOthers<Operator, A, B>
+	A extends NotAnInteger ? ArithmeticOnOthers<Operator, A, B>
+		: B extends NotAnInteger ? ArithmeticOnOthers<Operator, A, B>
 		: Operator extends '+' ? AddLong<A, B>
 		: Operator extends '-' ? SubtractLong<A, B>
 		: Operator extends '*' ? MultiplyLong<A, B>
@@ -90,15 +125,35 @@ type Arithmetic<Operator, A, B> =
 		: DivideLong<A, B>;
 
 type ArithmeticOnOthers<Operator, A, B> =
-	[A, B] extends [`"${string}`, string] | [string, `"${string}`] ? ArithmeticOnText<Operator, A, ToNumber<A>, B, ToNumber<B>> : NotNumbers<A, B>;
+	[TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? FloatArithmetic<Operator, ToFloat<A>, ToFloat<B>>
+		: [A, B] extends [`"${string}`, string] | [string, `"${string}`] ? ArithmeticOnText<Operator, A, ToNumber<A>, B, ToNumber<B>> : NotNumbers<A, B>;
+
+interface Verbs { '+': 'add'; '-': 'sub'; '*': 'mul'; '/': 'div'; '^': 'pow'; '//': 'idiv'; '%': 'mod'; 'negate': 'unm'; }
+
+/** Strings have metamethods for arithmetic, which have an error of their own. */
+type NotNumericText<Operator, A, B> =
+	A extends `!${string}` ? A
+		: B extends `!${string}` ? B
+		: `!attempt to ${Verbs[Operator & keyof Verbs]} a '${TypeOf<A>}' with a '${TypeOf<B>}'`;
 
 type ArithmeticOnText<Operator, A, NumberA, B, NumberB> =
-	NumberA extends 'nil' ? NotNumbers<A, B> : NumberB extends 'nil' ? NotNumbers<A, B> : Arithmetic<Operator, NumberA, NumberB>;
+	NumberA extends 'nil' ? NotNumericText<Operator, A, B>
+		: NumberB extends 'nil' ? NotNumericText<Operator, A, B>
+		: Operator extends '/' | '^' ? FloatOperation<Operator, NumberA, NumberB>
+		: Operator extends '+' ? Plus<NumberA, NumberB>
+		: Operator extends '-' ? Minus<NumberA, NumberB>
+		: Operator extends '*' ? Times<NumberA, NumberB>
+		: Operator extends '%' ? Modulo<NumberA, NumberB>
+		: Over<NumberA, NumberB>;
 
-/** Keep these operators available to metamethods without silently rounding a floating-point result. */
-type FloatOperation<Operator extends string, A, B> =
-	A extends NotANumber ? NotNumbers<A, B> : B extends NotANumber ? NotNumbers<A, B>
-	: `!'${Operator}' makes floats, which are not supported`;
+/** The operators that give a float for integers too. */
+type FloatOperation<Operator, A, B> =
+	[TypeOf<A>, TypeOf<B>] extends ['number', 'number']
+		? Operator extends '^' ? Power<A, B> : DivideFloats<ToFloat<A>, ToFloat<B>>
+		: ArithmeticOnOthers<Operator, A, B>;
+
+/** Any two numbers. */
+export type AddNumbers<A, B> = Plus<A, B>;
 
 type Plus<A, B> = Sum[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'+', A, B> : Total : never;
 type Minus<A, B> = Difference[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'-', A, B> : Total : never;
@@ -113,31 +168,45 @@ type Modulo<A, B> =
 		? string extends Both ? Arithmetic<'%', A, B> : Both extends `${string}${infer Left}` ? Left : never
 		: never;
 
-type Equal<A, B, Heap> =
-	A extends B ? A extends `!${string}` ? A : 'true'
-		: A extends `!${string}` ? A
+/** Errors, and what is not equal to itself. */
+type NeverEqual = `${'!' | '.nan' | '.-nan'}${string}` | never;
+
+/** Errors, and what can be equal to something else. */
+type SometimesEqual = `${'!' | '{' | '.'}${string}` | never;
+
+export type Equal<A, B, Heap> =
+	A extends B ? A extends NeverEqual ? A extends `!${string}` ? A : 'false' : 'true'
+		: A extends SometimesEqual ? EqualOthers<A, B, Heap>
+		: B extends SometimesEqual ? EqualOthers<A, B, Heap> : 'false';
+
+type EqualOthers<A, B, Heap> =
+	A extends `!${string}` ? A
 		: B extends `!${string}` ? B
 		: A extends `{${string}` ? B extends `{${string}` ? Heap extends `${string}."__eq⟩${string}` ? EqualTables<A, B, Heap> : 'false' : 'false'
-		: 'false';
+		: A extends `.${string}` ? EqualFloats<A, B>
+		: B extends `.${string}` ? EqualFloats<A, B> : 'false';
+
+type EqualFloats<A, B> = [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B> extends '=' ? 'true' : 'false' : 'false';
 
 type EqualTables<A extends string, B extends string, Heap> =
 	HandlerOf<A, '__eq', Heap> | HandlerOf<B, '__eq', Heap> extends 'nil' ? 'false' : '!attempt to use __eq';
 
 type Not<Value> = Value extends Falsy ? 'true' : Value extends `!${string}` ? Value : 'false';
 
-type OrderOf<A, B> =
-	A extends NotANumber ? OrderOfOthers<A, B> : B extends NotANumber ? OrderOfOthers<A, B> : Compare<A, B>;
+export type OrderOf<A, B> =
+	A extends NotAnInteger ? OrderOfOthers<A, B> : B extends NotAnInteger ? OrderOfOthers<A, B> : Compare<A, B>;
 
 type OrderOfOthers<A, B> =
 	[A, B] extends [`"${infer TextA}`, `"${infer TextB}`] ? TextCompare<TextA, TextB>
+		: [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B>
 		: A extends `!${string}` ? A
 		: B extends `!${string}` ? B
 		: TypeOf<A> extends TypeOf<B>
 			? `!attempt to compare two ${TypeOf<A>} values`
 			: `!attempt to compare ${TypeOf<A>} with ${TypeOf<B>}`;
 
-type LessLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' ? 'true' : Found extends '=' | '>' ? 'false' : Found : never;
-type LessOrEqualLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' | '=' ? 'true' : Found extends '>' ? 'false' : Found : never;
+type LessLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' ? 'true' : Found extends '=' | '>' | 'unordered' ? 'false' : Found : never;
+type LessOrEqualLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' | '=' ? 'true' : Found extends '>' | 'unordered' ? 'false' : Found : never;
 
 /** The table of differences only has the ones where A is not lower. */
 export type Less<A, B> =
@@ -151,27 +220,37 @@ type Concatenate<A, B> =
 	Joinable<A> extends infer TextA extends string
 		? TextA extends `"${string}`
 			? Joinable<B> extends infer TextB ? TextB extends `"${infer Content}` ? `${TextA}${Content}` : TextB : never
+			: [A, B] extends [string, `!${string}`] ? A extends `!${string}` ? A : B
 			: TextA
 		: never;
 
 type Joinable<Value> =
-	Value extends NotANumber ? Value extends `"${string}` ? Value : Attempt<'concatenate', Value> : `"${ToText<Value>}`;
+	Value extends `"${string}` ? Value
+		: TypeOf<Value> extends 'number' ? NumberToText<Value> extends infer Digits extends string ? `"${Digits}` : never
+		: Attempt<'concatenate', Value>;
 
 /** `Table[Key]`, going on to the metatable's `__index` when there is nothing there. */
-export type Index<Table, Key, Heap> =
-	Heap extends `${string}⟨${Table & string}.${Key & string}⟩${infer Value}⟨${string}` ? Value
+export type Index<Table extends string, Key extends string, Heap> =
+	Heap extends `${string}⟨${Table}.${Key}⟩${infer Value}⟨${string}` ? Value
 		: Table extends `{${string}`
-			? Key extends `!${string}` ? Key
-				: Heap extends `${string}⟨${Table}^⟩${infer Metatable}⟨${string}`
-					? Heap extends `${string}⟨${Metatable}."__index⟩${infer Fallback}⟨${string}`
-						? Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback, Key, Heap>
-						: 'nil'
-					: 'nil'
+			? Key extends UnusualKey ? Key extends `!${string}` ? Key : ToKey<Key> extends infer Same extends string ? Same extends Key ? MissingField<Table, Key, Heap> : Index<Table, Same, Heap> : never
+				// asking for the metatable itself costs more, and most tables do not have one
+				: Heap extends `${string}⟨${Table}^⟩${string}` ? MissingField<Table, Key, Heap> : 'nil'
 			: Table extends `"${string}`
-				? Key extends `"${infer Name}` ? `:string.${Name}` : 'nil'
+				? Heap extends `${string}⟨{string#⟩${string}`
+					? Heap extends `${string}⟨{text."__index⟩${infer Fallback}⟨${string}`
+						? Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback & string, Key, Heap>
+						: 'nil'
+					: Key extends `"${infer Name}` ? `string.${Name}` extends BuiltinName ? `:string.${Name}` : 'nil' : 'nil'
 				: Table extends `!${string}` ? Table
-				: Table extends ':string' | ':math' | ':table' | ':io' | ':coroutine' ? Key extends `"${infer Name}` ? `${Table}.${Name}` : 'nil'
-				: `!attempt to index a ${TypeOf<Table>} value${Key extends `"${infer Name}` ? ` (field '${Name}')` : ''}`;
+				: Table extends `$${string}` ? Key extends `"${infer Name}` ? `file.${Name}` extends BuiltinName ? `:file.${Name}` : 'nil' : 'nil'
+				: MissingField<Table & string, Key, Heap, Key extends `!${string}` ? Key : `!attempt to index a ${TypeOf<Table>} value`>;
+
+/** For keys that are fractions, which have no other way to write them, and for types with a metatable for all of their values. */
+type MissingField<Table extends string, Key extends string, Heap, Otherwise = 'nil'> =
+	HandlerOf<Table, '__index', Heap> extends infer Fallback
+		? Fallback extends 'nil' ? Otherwise : Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback & string, Key, Heap>
+		: never;
 
 type LengthOf<Value, Heap> =
 	Value extends `{${string}`
@@ -181,9 +260,12 @@ type LengthOf<Value, Heap> =
 		: Attempt<'get length of', Value>;
 
 type Bitwise<Operator, A, B> =
-	[ToInteger<A>, ToInteger<B>] extends [infer IntegerA, infer IntegerB]
-		? [IntegerA, IntegerB] extends ['nil', unknown] | [unknown, 'nil']
-			? A extends `!${string}` ? A : B extends `!${string}` ? B : `!attempt to perform bitwise operation on a ${TypeOf<IntegerA extends 'nil' ? A : B>} value`
+	[ToBits<A>, ToBits<B>] extends [infer IntegerA, infer IntegerB]
+		? 'nil' extends IntegerA | IntegerB
+			? A extends `!${string}` ? A
+				: B extends `!${string}` ? B
+				: [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? '!number has no integer representation'
+				: `!attempt to perform bitwise operation on a ${TypeOf<TypeOf<A> extends 'number' ? B : A>} value`
 			: Operator extends '&' ? And<IntegerA, IntegerB>
 			: Operator extends '|' ? Or<IntegerA, IntegerB>
 			: Operator extends '~' ? Xor<IntegerA, IntegerB>
@@ -192,12 +274,18 @@ type Bitwise<Operator, A, B> =
 			: Complement<IntegerA>
 		: never;
 
-type ToInteger<Value> = Value extends NotANumber ? 'nil' : Value;
+type ToBits<Value> = Value extends NotAnInteger ? Value extends `.${string}` ? ToInteger<Value> : 'nil' : Value;
 
-type NegateValue<Value> = TypeOf<Value> extends 'number' ? Negate<Value> : Arithmetic<'-', '0', Value>;
+type NegateValue<Value> =
+	TypeOf<Value> extends 'number' ? Value extends `.${string}` ? NegateFloat<Value> : Negate<Value>
+		: Value extends `"${string}` ? ToNumber<Value> extends infer Number ? Number extends 'nil' ? NotNumericText<'negate', Value, Value> : NegateValue<Number> : never
+		: Attempt<'perform arithmetic on', Value>;
+
+type MissingGlobal<E, Heap> =
+	Heap extends `${string}⟨{0^⟩${string}` ? E extends `⟨{0.${infer Key}⟩` ? Index<'{0', Key, Heap> : 'nil' : 'nil';
 
 /**
- * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨:name⟩`, or
+ * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨{0."name⟩`, or
  * else a tuple of an operator and two operands. Matching the three numbered properties saves instantiating a
  * tuple for each node. The arithmetic calls go through infer so the checker caches them by operand values.
  */
@@ -208,7 +296,7 @@ export type Evaluate<E, Variables, Heap> =
 			: 'nil'
 		: E extends string
 			? E extends `⟨${string}`
-				? Heap extends `${string}${E}${infer Value}⟨${string}` ? Value : 'nil'
+				? Heap extends `${string}${E}${infer Value}⟨${string}` ? Value : MissingGlobal<E, Heap>
 				: E
 			: E extends { 0: infer Operator; 1: infer A; 2: infer B; } ? Operator extends '+' | '-' | '*' | '//' | '%'
 				? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
@@ -271,14 +359,15 @@ type Item<Packed, Position> =
 
 /** `['...', expressions, name]` is a list that ends with all of the values that were packed into a variable. */
 export type EvaluateList<Expressions, Variables, Heap> =
-	Expressions extends [] ? []
-		: Expressions extends [infer A] ? [Evaluate<A, Variables, Heap>]
-		: Expressions extends [infer A, infer B] ? [Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>]
-		: Expressions extends ['...', infer First, infer Name extends string]
-			? [...EvaluateList<First, Variables, Heap>, ...Unpack<Read<Variables, Name>>]
-			: Expressions extends [infer A, infer B, ...infer Rest]
-				? [Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, ...EvaluateList<Rest, Variables, Heap>]
-				: never;
+	Expressions extends ['...', unknown, unknown] ? EvaluateOpen<Expressions, Variables, Heap> : EvaluateEach<Expressions, Variables, Heap>;
+
+/** The values, and then the ones of `...` or of a call. */
+type EvaluateOpen<Expressions extends unknown[], Variables, Heap> =
+	[EvaluateList<Expressions[1], Variables, Heap>, Unpack<Read<Variables, Expressions[2] & string>>] extends [infer Values extends unknown[], infer Others extends unknown[]]
+		? [...Values, ...Others] : never;
+
+/** Going through a tuple like this does not count as recursion, which the compiler stops after about 50 times. */
+type EvaluateEach<Expressions, Variables, Heap> = { [Position in keyof Expressions]: Evaluate<Expressions[Position], Variables, Heap> };
 
 /** The first error in a list of values, if there is one. */
 export type FindError<Values> =
