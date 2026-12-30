@@ -59,12 +59,13 @@ export type CodesOfText<S, From, To, Lax, Codes extends unknown[] = []> =
 
 /** The start of the character after the one at a position, and its number. */
 export type NextCode<Text, Position, Lax> =
-	SkipCharacter<Position extends '0' ? Text : Drop<Text, Position>, Position extends '0' ? '1' : AddOne<Position>> extends [infer Rest, infer Start]
-		? Rest extends '' ? ['nil']
-			: DecodeFirst<Rest, Lax> extends [infer Code, infer After]
-				? IsContinuation<After> extends true ? '!invalid UTF-8 code' : [Start, Code]
-				: '!invalid UTF-8 code'
-		: never;
+	Text extends never ? never
+		: SkipCharacter<Position extends '0' ? Text : Drop<Text, Position>, Position extends '0' ? '1' : AddOne<Position>> extends [infer Rest, infer Start]
+			? Rest extends '' ? ['nil']
+				: DecodeFirst<Rest, Lax> extends [infer Code, infer After]
+					? IsContinuation<After> extends true ? '!invalid UTF-8 code' : [Start, Code]
+					: '!invalid UTF-8 code'
+			: never;
 
 type SkipCharacter<S, Position> =
 	IsContinuation<S> extends true ? S extends `${string}${infer Rest}` ? SkipCharacter<Rest, AddOne<Position>> : never : [S, Position];
@@ -88,7 +89,8 @@ type Forward<Text, Position, Count, Size> =
 		: SkipCharacter<Drop<Text, Position>, AddOne<Position>> extends [unknown, infer Next] ? Forward<Text, Next, SubtractOne<Count>, Size> : never;
 
 type EndingAt<Text, Position> =
-	SkipCharacter<Drop<Text, Position>, AddOne<Position>> extends [unknown, infer Next] ? [Position, Compare<Position, Length<Text>> extends '>' ? Position : SubtractOne<Next>] : never;
+	Position extends '' ? never
+		: SkipCharacter<Drop<Text, Position>, AddOne<Position>> extends [unknown, infer Next] ? [Position, Compare<Position, Length<Text>> extends '>' ? Position : SubtractOne<Next>] : never;
 
 export type EncodeCodes<Codes, Result extends string = '"', Position extends unknown[] = [0]> =
 	Codes extends [infer Code, ...infer Rest]

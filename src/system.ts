@@ -42,26 +42,27 @@ export type SystemName =
 
 /** Calls one of them with arguments that went through `Checked`. Gives its results, the new heap and what it printed, or an error. */
 export type CallSystem<Name, Values, Heap extends string> =
-	(Name extends `os.${string}` ? CallOs<Name, Values>
-		: Name extends `io.${string}` ? CallIo<Name, Values>
-		: Name extends `file.${string}` ? CallFile<Name, Values>
-		: Name extends 'math.random' ? Random<Values, Heap>
-		: Name extends 'math.randomseed' ? Seeded<Values, Heap>
-		: Name extends 'collectgarbage' ? CollectGarbage<Values, Heap>
-		: Name extends `debug.${string}` ? CallDebug<Name, Values, Heap>
-		: Name extends 'string.dump'
-			? Values extends [infer Function, unknown]
-				? Heap extends `${string}⟨${Function & string}⟩#${infer Label}@${string}⟨${string}` ? [`"\u{1B}Lua${Label}`] : '!unable to dump given function' : never
-			: Name extends 'loadfile' | 'dofile'
-				? Values extends [`"${infer File}`, ...unknown[]]
-					? `cannot open ${File}: No such file or directory` extends infer Message extends string ? Name extends 'dofile' ? `!¦"${Message}` : ['nil', `"${Message}`] : never
-					: Name extends 'dofile' ? [] : [':file.nothing']
-				: Name extends 'warn' | 'package.loadlib' ? Name extends 'warn' ? [] : ['nil', '"dynamic libraries not enabled; check your Lua installation', '"absent']
-				: CallNumbers<Name, Values>) extends infer Called
-		? Called extends { heap: infer Changed; results: infer Results; } ? [Results, Changed, '']
-			: Called extends { printed: infer Printed; results: infer Results; } ? [Results, Heap, Printed]
-			: Called extends string ? Called : [Called, Heap, '']
-		: never;
+	Name extends '' ? never
+		: (Name extends `os.${string}` ? CallOs<Name, Values>
+			: Name extends `io.${string}` ? CallIo<Name, Values>
+			: Name extends `file.${string}` ? CallFile<Name, Values>
+			: Name extends 'math.random' ? Random<Values, Heap>
+			: Name extends 'math.randomseed' ? Seeded<Values, Heap>
+			: Name extends 'collectgarbage' ? CollectGarbage<Values, Heap>
+			: Name extends `debug.${string}` ? CallDebug<Name, Values, Heap>
+			: Name extends 'string.dump'
+				? Values extends [infer Function, unknown]
+					? Heap extends `${string}⟨${Function & string}⟩#${infer Label}@${string}⟨${string}` ? [`"\u{1B}Lua${Label}`] : '!unable to dump given function' : never
+				: Name extends 'loadfile' | 'dofile'
+					? Values extends [`"${infer File}`, ...unknown[]]
+						? `cannot open ${File}: No such file or directory` extends infer Message extends string ? Name extends 'dofile' ? `!¦"${Message}` : ['nil', `"${Message}`] : never
+						: Name extends 'dofile' ? [] : [':file.nothing']
+					: Name extends 'warn' | 'package.loadlib' ? Name extends 'warn' ? [] : ['nil', '"dynamic libraries not enabled; check your Lua installation', '"absent']
+					: CallNumbers<Name, Values>) extends infer Called
+			? Called extends { heap: infer Changed; results: infer Results; } ? [Results, Changed, '']
+				: Called extends { printed: infer Printed; results: infer Results; } ? [Results, Heap, Printed]
+				: Called extends string ? Called : [Called, Heap, '']
+			: never;
 
 type NoFile<Name extends string> = ['nil', `"${Name}: No such file or directory`, '2'];
 
@@ -79,7 +80,7 @@ type CallOs<Name, Values> =
 			: Name extends 'os.getenv' ? ['nil']
 			: Values extends [`"${infer File}`, ...unknown[]] ? NoFile<File> : never;
 
-type DifferenceInSeconds<A, B> = Subtract<A, B> extends infer Seconds ? Seconds extends `-${infer Digits}` ? Make<'-', Digits, '0'> : Make<'', Seconds, '0'> : never;
+type DifferenceInSeconds<A, B> = A extends '' ? never : Subtract<A, B> extends infer Seconds ? Seconds extends `-${infer Digits}` ? Make<'-', Digits, '0'> : Make<'', Seconds, '0'> : never;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Files
@@ -128,23 +129,24 @@ type Reads<Name, Formats, Position extends unknown[] = [0], Results extends unkn
 // Random numbers
 
 /** The next one is 3141592621 times the last one plus 1, without the digits above 10^10. The highest digits are the most random ones. */
-type NextSeed<Seed> = Increment<Multiply<Seed, 'LQÀgV'>> extends `${infer A}${infer B}${infer C}${infer D}${infer E}${string}` ? TrimZeros<`${A}${B}${C}${D}${E}`> : '1';
+type NextSeed<Seed> = Seed extends '' ? never : Increment<Multiply<Seed, 'LQÀgV'>> extends `${infer A}${infer B}${infer C}${infer D}${infer E}${string}` ? TrimZeros<`${A}${B}${C}${D}${E}`> : '1';
 
-type SeedOf<Heap> = ReadHeap<Heap, 'seed'> extends infer Seed ? NextSeed<Seed extends 'nil' ? 'SISIR' : Seed> : never;
+type SeedOf<Heap> = Heap extends '' ? never : ReadHeap<Heap, 'seed'> extends infer Seed ? NextSeed<Seed extends 'nil' ? 'SISIR' : Seed> : never;
 
 /** Where the seed is between 0 and 10^10, but between 0 and `Range`. */
-type Scaled<Seed, Range> = Multiply<Seed, Range> extends `${string}${string}${string}${string}${string}${infer High}` ? High extends '' ? '0' : High : '0';
+type Scaled<Seed, Range> = Seed extends '' ? never : Multiply<Seed, Range> extends `${string}${string}${string}${string}${string}${infer High}` ? High extends '' ? '0' : High : '0';
 
 type Random<Values, Heap extends string> =
-	SeedOf<Heap> extends infer Seed extends string
-		? (Values extends [] ? Make<'', Scaled<Seed, TwoToThe<'u'>>, '-u'>
-			: Values extends ['0'] ? Subtract<Scaled<Seed, 'GGw9b7jÈjI'>, '8zÒvÉ3ÍXM9'>
-			: Values extends [infer Most] ? Between<Seed, '1', Most>
-			: Values extends [infer Least, infer Most] ? Between<Seed, Least, Most>
-			: '!wrong number of arguments') extends infer Result
-			? Result extends `!${string}` ? Result : { heap: WriteHeap<Heap, 'seed', Seed>; results: [Result]; }
-			: never
-		: never;
+	Heap extends '' ? never
+		: SeedOf<Heap> extends infer Seed extends string
+			? (Values extends [] ? Make<'', Scaled<Seed, TwoToThe<'u'>>, '-u'>
+				: Values extends ['0'] ? Subtract<Scaled<Seed, 'GGw9b7jÈjI'>, '8zÒvÉ3ÍXM9'>
+				: Values extends [infer Most] ? Between<Seed, '1', Most>
+				: Values extends [infer Least, infer Most] ? Between<Seed, Least, Most>
+				: '!wrong number of arguments') extends infer Result
+				? Result extends `!${string}` ? Result : { heap: WriteHeap<Heap, 'seed', Seed>; results: [Result]; }
+				: never
+			: never;
 
 type Between<Seed, Least, Most> =
 	Compare<Least, Most> extends '>' ? '!bad argument #1 to \'math.random\' (interval is empty)' : Add<Least, Scaled<Seed, Increment<Subtract<Most, Least>>>>;

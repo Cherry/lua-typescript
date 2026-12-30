@@ -171,6 +171,11 @@ export type Order = '${digits.map(digit => `<${digit}>`).join('')}';
 
 export type NextDigit = ${row(digit => encode(digit + 1))};
 
+export type NextSigned = ${record([
+	...digits.map((digit, index): [string, string] => [digit, encode(index + 1)]),
+	...digits.slice(1).map((digit, index): [string, string] => [`-${digit}`, index === 0 ? '0' : `-${digits[index]}`]),
+])};
+
 export type PreviousDigit = ${row(digit => (digit === 0 ? '-1' : encode(digit - 1)))};
 
 /** What is missing to 100. */
@@ -180,6 +185,10 @@ export type ToDecimal = ${row(String)};
 
 /** Digits after the highest one keep their zero. */
 export type ToPaddedDecimal = ${row(digit => String(digit).padStart(2, '0'))};
+
+export type HighTen = ${row(digit => String(Math.floor(digit / 10)))};
+
+export type LowTen = ${row(digit => String(digit % 10))};
 
 export type FromDecimal = ${record([
 	...digits.map((digit, index): [string, string] => [String(index), digit]),
@@ -192,13 +201,13 @@ export type FromHexadecimal = ${record([...'0123456789abcdef'].map((char, index)
 
 export type Sum = ${grid((left, right) => encode(left + right))};
 
-/** Only when the first is not lower. */
-export type Difference = ${grid((left, right) => (left < right ? undefined : encode(left - right)))};
+/** Signed difference of two single digits. */
+export type Difference = ${grid((left, right) => (left < right ? `-${encode(right - left)}` : encode(left - right)))};
 
 export type Product = ${grid((left, right) => encode(left * right))};
 
-/** The quotient and the remainder, only when the first is not lower. */
-export type Division = ${grid((left, right) => (right === 0 || left < right ? undefined : divide(left, right)))};
+/** The quotient and the remainder of two single digits. */
+export type Division = ${grid((left, right) => (right === 0 ? undefined : divide(left, right)))};
 
 /** The same for a hundred times the first, only when it is lower. */
 export type DivisionOfHundreds = ${grid((left, right) => (left === 0 || left >= right ? undefined : divide(left * 100, right)))};

@@ -7,7 +7,7 @@ import type {
 	Subtract,
 	SubtractOne,
 } from './integers.ts';
-import type { AllBytes } from './tables.ts';
+import type { AllBytes, HighTen, LowTen } from './tables.ts';
 
 /**
  * Text after text. The compiler works out what a conditional type in a template can be when it checks that template, which
@@ -25,17 +25,29 @@ type Remaining<S, Count> =
 	S extends `${string}${string}${string}${infer Rest}` ? Remaining<Rest, Add<Count, '3'>>
 		: S extends `${string}${infer Rest}` ? Remaining<Rest, Increment<Count>> : Count;
 
-/** The text without its first characters. */
+type DropOnes<S, Ones> =
+	Ones extends '0' ? S
+		: Ones extends '1' ? S extends `${string}${infer Rest}` ? Rest : ''
+		: Ones extends '2' ? S extends `${string}${string}${infer Rest}` ? Rest : ''
+		: Ones extends '3' ? S extends `${string}${string}${string}${infer Rest}` ? Rest : ''
+		: Ones extends '4' ? S extends `${string}${string}${string}${string}${infer Rest}` ? Rest : ''
+		: Ones extends '5' ? S extends `${string}${string}${string}${string}${string}${infer Rest}` ? Rest : ''
+		: S extends `${string}${string}${string}${string}${string}${infer Rest}` ? DropOnes<Rest, Subtract<Ones, '5'>> : '';
+
+type DropTens<S, Tens> =
+	Tens extends '0' ? S
+		: Tens extends '1' ? S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Rest : ''
+		: Tens extends '2' ? S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Rest : ''
+		: S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? DropTens<Rest, Subtract<Tens, '2'>> : '';
+
+/** The text without its first characters, skipping tens and ones directly for 0..99. */
 export type Drop<S, Count> =
 	Count extends '0' ? S
-		: Count extends '1' ? S extends `${string}${infer Rest}` ? Rest : ''
-		: Count extends '2' ? S extends `${string}${string}${infer Rest}` ? Rest : ''
-		: Count extends '3' ? S extends `${string}${string}${string}${infer Rest}` ? Rest : ''
-		: Count extends '4' ? S extends `${string}${string}${string}${string}${infer Rest}` ? Rest : ''
-		: Count extends '5' ? S extends `${string}${string}${string}${string}${string}${infer Rest}` ? Rest : ''
-		: Count extends '6' | '7' | '8' | '9'
-			? S extends `${string}${string}${string}${string}${string}${string}${infer Rest}` ? Drop<Rest, Subtract<Count, '6'>> : ''
-			: S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Drop<Rest, Subtract<Count, 'A'>> : '';
+		: HighTen[Count & string] extends infer Tens extends string
+			? string extends Tens
+				? S extends `${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Drop<Rest, Subtract<Count, 'K'>> : ''
+				: DropOnes<DropTens<S, Tens>, LowTen[Count & string]>
+			: never;
 
 export type Take<S, Count> = Drop<S, Count> extends infer Rest extends string ? S extends `${infer Start}${Rest}` ? Start : never : never;
 

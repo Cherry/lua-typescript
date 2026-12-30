@@ -99,10 +99,12 @@ type ScanOperator<Char extends string, Rest, Tokens extends string> =
 /** Commas split long lines too, since a long list without spaces would be too much for `Scan`. */
 type SomeWords<Line, Tokens extends string, F extends Fuel> =
 	F extends Empty ? [Line, Tokens]
-		: Line extends `${infer Word} ${infer Rest}`
-			? Word extends `${infer Start},${infer End}` ? SomeWords<`${End} ${Rest}`, `${Tokens}${Scan<Start>},¦`, F['n']>
-				: SomeWords<Rest, `${Tokens}${Scan<Word>}`, F['n']>
-			: Line extends `${infer Start},${infer End}` ? SomeWords<End, `${Tokens}${Scan<Start>},¦`, F['n']>
+		: (Line extends `${infer Word} ${infer Rest}`
+			? Word extends `${infer Start},${infer End}` ? [`${End} ${Rest}`, Start, ',¦'] : [Rest, Word, '']
+			: Line extends `${infer Start},${infer End}` ? [End, Start, ',¦']
+			: 0
+		) extends [infer NextLine, infer Piece, infer Comma extends string]
+			? SomeWords<NextLine, `${Tokens}${Scan<Piece>}${Comma}`, F['n']>
 			: `${Tokens}${Scan<Line>}`;
 
 /** The compiler stops after 1,000 tail calls, so this and the other loops here start again before that. */
@@ -130,19 +132,20 @@ type Plain<Line> = Before<Before<Before<Before<Before<Line, '"'>, '\''>, '--'>, 
 
 /** Tokens up to the end of the next string or comment, and the source after it. */
 type Delimited<S, Line> =
-	Plain<Line> extends infer Start extends string
-		? S extends `${Start}${infer Rest}`
-			? (Rest extends `--${infer Comment}` ? SkipComment<Comment, LongBracket<Comment>>
-				: (Rest extends `${infer Quote extends '"' | '\''}${infer Text}` ? Quoted<Text, Quote> : LongBracket<Rest>) extends infer Found
-					? Found extends [infer Text extends string, infer After] ? [Glue<'"', EncodeRest<Text>, '¦'>, After]
-						: Found extends { error: infer Message extends string; } ? [Glue<'!', EncodeRest<Message>, '¦'>, '']
-						: Found extends 'none' ? [`!invalid long string delimiter near '${Delimiting<Rest>}'¦`, '']
-						: ['!unfinished long string (starting at line ¤) near <eof>¦', '']
-					: never) extends [infer Token extends string, infer After]
-				? Words<Start> extends infer Found extends string ? [`${Found}${Token}`, After] : never
+	S extends '' ? never
+		: Plain<Line> extends infer Start extends string
+			? S extends `${Start}${infer Rest}`
+				? (Rest extends `--${infer Comment}` ? SkipComment<Comment, LongBracket<Comment>>
+					: (Rest extends `${infer Quote extends '"' | '\''}${infer Text}` ? Quoted<Text, Quote> : LongBracket<Rest>) extends infer Found
+						? Found extends [infer Text extends string, infer After] ? [Glue<'"', EncodeRest<Text>, '¦'>, After]
+							: Found extends { error: infer Message extends string; } ? [Glue<'!', EncodeRest<Message>, '¦'>, '']
+							: Found extends 'none' ? [`!invalid long string delimiter near '${Delimiting<Rest>}'¦`, '']
+							: ['!unfinished long string (starting at line ¤) near <eof>¦', '']
+						: never) extends [infer Token extends string, infer After]
+					? Words<Start> extends infer Found extends string ? [`${Found}${Token}`, After] : never
+					: never
 				: never
-			: never
-		: never;
+			: never;
 
 type SkipComment<Comment, Long> =
 	Long extends [string, infer After] ? ['', After]
@@ -176,19 +179,19 @@ type UnfinishedAtEnd = { error: 'unfinished string near <eof>'; };
 interface Escapes { 'n': '\n'; 't': '\t'; 'r': '\r'; 'a': '\u{7}'; 'b': '\b'; 'f': '\f'; 'v': '\v'; '\\': '\\'; '"': '"'; '\'': '\''; '\n': '\n'; }
 
 type Escaped<S, Quote extends string, Result extends string = ''> =
-	Before<S, Quote> extends `${infer Start}\\${string}`
-		? Start extends `${string}\n${string}` ? Unfinished<S, Quote, Result>
-			: S extends `${Start}\\${infer Escape}${infer After}`
-				? Escape extends keyof Escapes ? Escaped<After, Quote, `${Result}${Start}${Escapes[Escape]}`>
-					: Escape extends 'z' ? Escaped<SkipSpace<After>, Quote, `${Result}${Start}`>
-					: Escape extends Decimal ? AfterDecimal<DecimalDigits<`${Escape}${After}`>, Quote, `${Result}${Start}`>
-					: Escape extends 'x' ? AfterHexadecimal<After, Quote, `${Result}${Start}`>
-					: Escape extends 'u' ? AfterUnicode<After, Quote, `${Result}${Start}`>
-					: StringError<'invalid escape sequence', Quote, `${Result}${Start}\\${Escape}`>
-				: UnfinishedAtEnd
-		: S extends `${infer Text}${Quote}${infer Rest}`
-			? Text extends `${string}\n${string}` ? Unfinished<S, Quote, Result> : [`${Result}${Text}`, Rest]
-			: Unfinished<S, Quote, Result>;
+	S extends '' ? UnfinishedAtEnd
+		: Before<S, Quote> extends `${infer Start}\\${string}`
+			? Start extends `${string}\n${string}` ? Unfinished<S, Quote, Result>
+				: S extends `${Start}\\${infer Escape}${infer After}`
+					? Escape extends keyof Escapes | 'z' ? Escaped<Escape extends 'z' ? SkipSpace<After> : After, Quote, `${Result}${Start}${Escape extends keyof Escapes ? Escapes[Escape] : ''}`>
+						: Escape extends Decimal ? AfterDecimal<DecimalDigits<`${Escape}${After}`>, Quote, `${Result}${Start}`>
+						: Escape extends 'x' ? AfterHexadecimal<After, Quote, `${Result}${Start}`>
+						: Escape extends 'u' ? AfterUnicode<After, Quote, `${Result}${Start}`>
+						: StringError<'invalid escape sequence', Quote, `${Result}${Start}\\${Escape}`>
+					: UnfinishedAtEnd
+			: S extends `${infer Text}${Quote}${infer Rest}`
+				? Text extends `${string}\n${string}` ? Unfinished<S, Quote, Result> : [`${Result}${Text}`, Rest]
+				: Unfinished<S, Quote, Result>;
 
 type FirstCharacter<S> = S extends `${infer Char}${string}` ? Char : '';
 

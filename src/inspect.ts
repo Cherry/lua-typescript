@@ -98,19 +98,20 @@ type Heading<Message> = Message extends 'nil' ? '"stack traceback:' : Text<Messa
 
 /** The calls to look at, the coroutine that they are in, the arguments after that one, and the level to start from. */
 type Target<Values, Calls, W extends World> =
-	(W[3] extends [infer Id, ...unknown[]] ? Id : 0) extends infer Running
-		? Values extends [`@${infer Id}`, ...infer Rest]
-			? Running extends Id ? [Calls, Running, Rest, '1']
-				: [FindThread<W[2], Id> extends ['suspended', infer Saved] | ['failed', [unknown, infer Saved]] ? Saved : 0, Id, Rest, '0']
-			: [Calls, Running, Values, '1']
-		: never;
+	Values extends never ? never
+		: (W[3] extends [infer Id, ...unknown[]] ? Id : 0) extends infer Running
+			? Values extends [`@${infer Id}`, ...infer Rest]
+				? Running extends Id ? [Calls, Running, Rest, '1']
+					: [FindThread<W[2], Id> extends ['suspended', infer Saved] | ['failed', [unknown, infer Saved]] ? Saved : 0, Id, Rest, '0']
+				: [Calls, Running, Values, '1']
+			: never;
 
 type VariablesOf<Captured, Result extends unknown[] = []> = Captured extends `${string}¦${infer Rest}` ? VariablesOf<Rest, [...Result, 0]> : Result;
 
 /** The name of a chunk can have the same characters as what comes before the line. */
 type LineOnly<Place> = Place extends `${string}${':' | ' '}${infer Rest}` ? LineOnly<Rest> : FromText<Place>;
 
-type LineAt<Position, Source, Blocks> = PlaceOf<Position, Source, Blocks> extends infer Place ? Place extends '' ? '-1' : LineOnly<Place> : never;
+type LineAt<Position, Source, Blocks> = Position extends 0 ? '-1' : PlaceOf<Position, Source, Blocks> extends infer Place ? Place extends '' ? '-1' : LineOnly<Place> : never;
 
 type SourceFields<Start, Source, Blocks> =
 	Start extends 0 ? ['"=[C]', '"[C]', '"C', '-1', '-1']
@@ -173,24 +174,26 @@ type AtInteger<Wanted, Calls, Heap, Id> =
 		: AtLevel<Calls, SubtractOne<Wanted>> extends infer Inner ? Level<OuterOf<Inner>, Inner, Heap, Id> : never;
 
 type GetInfo<Wanted, Options, Calls, Heap, Id, Blocks, Source> =
-	(Wanted extends `${'(' | ':'}${string}` ? [Wanted, 0, 0] : AtInteger<ToLevel<Wanted>, Calls, Heap, Id>) extends [infer Callee, infer Origin, infer Position]
-		? Allocate<Heap> extends [infer Table extends string, infer Changed extends string]
-			? Describe<Options, `${Changed}{${Table}#⟩0⟨`, `{${Table}`, Callee, Origin, Position, StartOf<Callee, Heap, Blocks>, Blocks, Source>
-			: never
-		: [['nil'], Heap];
+	Wanted extends '' ? never
+		: (Wanted extends `${'(' | ':'}${string}` ? [Wanted, 0, 0] : AtInteger<ToLevel<Wanted>, Calls, Heap, Id>) extends [infer Callee, infer Origin, infer Position]
+			? Allocate<Heap> extends [infer Table extends string, infer Changed extends string]
+				? Describe<Options, `${Changed}{${Table}#⟩0⟨`, `{${Table}`, Callee, Origin, Position, StartOf<Callee, Heap, Blocks>, Blocks, Source>
+				: never
+			: [['nil'], Heap];
 
 /** Gives the results and the heap after them, or an error. */
 export type Inspect<Name, Values, Heap extends string, Calls, W extends World, Source> =
-	Target<Values, Above<Calls>, W> extends [infer There, infer Id, infer Given, infer Start]
-		? [Given extends [infer First, ...unknown[]] ? First : 'none', Given extends [unknown, infer Second, ...unknown[]] ? Second : 'nil'] extends [infer First, infer Second]
-			? Name extends 'debug.traceback'
-				? First extends 'none' ? [[Traceback<Heading<'nil'>, Start, There, Heap, Id, W[0], Source>], Heap]
-					: TypeOf<First> extends 'string' | 'number' | 'nil'
-						? [[Traceback<Heading<First>, Second extends 'nil' ? Start : ToLevel<Second>, There, Heap, Id, W[0], Source>], Heap]
-						: [[First], Heap]
-				: First extends 'none' ? '!bad argument #1 to \'debug.getinfo\' (number expected, got no value)'
-				: TypeOf<First> extends 'number' | 'function'
-					? GetInfo<First, Second extends `"${infer Options}` ? Options : 'Slnrutf', There, Heap, Id, W[0], Source>
-					: `!bad argument #1 to 'debug.getinfo' (number expected, got ${TypeOf<First>})`
-			: never
-		: never;
+	Name extends '' ? never
+		: Target<Values, Above<Calls>, W> extends [infer There, infer Id, infer Given, infer Start]
+			? [Given extends [infer First, ...unknown[]] ? First : 'none', Given extends [unknown, infer Second, ...unknown[]] ? Second : 'nil'] extends [infer First, infer Second]
+				? Name extends 'debug.traceback'
+					? First extends 'none' ? [[Traceback<Heading<'nil'>, Start, There, Heap, Id, W[0], Source>], Heap]
+						: TypeOf<First> extends 'string' | 'number' | 'nil'
+							? [[Traceback<Heading<First>, Second extends 'nil' ? Start : ToLevel<Second>, There, Heap, Id, W[0], Source>], Heap]
+							: [[First], Heap]
+					: First extends 'none' ? '!bad argument #1 to \'debug.getinfo\' (number expected, got no value)'
+					: TypeOf<First> extends 'number' | 'function'
+						? GetInfo<First, Second extends `"${infer Options}` ? Options : 'Slnrutf', There, Heap, Id, W[0], Source>
+						: `!bad argument #1 to 'debug.getinfo' (number expected, got ${TypeOf<First>})`
+				: never
+			: never;
