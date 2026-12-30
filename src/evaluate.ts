@@ -124,7 +124,9 @@ type NotNumbers<A, B> =
 		: Attempt<'perform arithmetic on', TypeOf<A> extends 'number' ? B : A>;
 
 type ArithmeticOnOthers<Operator, A, B> =
-	[TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? FloatArithmetic<Operator, ToFloat<A>, ToFloat<B>>
+	A extends `!${string}` ? A
+		: B extends `!${string}` ? B
+		: [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? FloatArithmetic<Operator, ToFloat<A>, ToFloat<B>>
 		: [A, B] extends [`"${string}`, string] | [string, `"${string}`] ? ArithmeticOnText<Operator, A, ToNumber<A>, B, ToNumber<B>> : NotNumbers<A, B>;
 
 interface Verbs { '+': 'add'; '-': 'sub'; '*': 'mul'; '/': 'div'; '^': 'pow'; '//': 'idiv'; '%': 'mod'; 'negate': 'unm'; }
@@ -226,10 +228,10 @@ export type OrderOf<A, B> =
 	A extends NotAnInteger ? OrderOfOthers<A, B> : B extends NotAnInteger ? OrderOfOthers<A, B> : Compare<A, B>;
 
 type OrderOfOthers<A, B> =
-	[A, B] extends [`"${infer TextA}`, `"${infer TextB}`] ? TextCompare<TextA, TextB>
-		: [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B>
-		: A extends `!${string}` ? A
+	A extends `!${string}` ? A
 		: B extends `!${string}` ? B
+		: [A, B] extends [`"${infer TextA}`, `"${infer TextB}`] ? TextCompare<TextA, TextB>
+		: [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B>
 		: TypeOf<A> extends TypeOf<B>
 			? `!attempt to compare two ${TypeOf<A>} values`
 			: `!attempt to compare ${TypeOf<A>} with ${TypeOf<B>}`;

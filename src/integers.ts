@@ -164,14 +164,15 @@ export type AddLong<A, B> =
 				: AddDigits<A, B>;
 
 export type Subtract<A, B> =
-	B extends '0' ? A
+	A extends '0' ? Negate<B>
+		: B extends '0' ? A
 		: A extends B ? '0'
 		: Difference[A & string][B & string] extends infer Total ? string extends Total ? SubtractLong<A, B> : Total
 		: never;
 
 export type SubtractLong<A, B> =
-	B extends '0' ? A
-		: A extends '0' ? Negate<B>
+	A extends '0' ? Negate<B>
+		: B extends '0' ? A
 		: A extends `-${string}`
 			? A extends `-${infer DigitsA}`
 				? B extends `-${string}`
@@ -491,7 +492,8 @@ type SkipDigits<Digits, B, List, Remainder extends string = ''> =
 
 /** Zeros at the end of the divisor only move digits to the remainder. */
 export type DivideNatural<A, B, Moved extends string = ''> =
-	B extends '1' ? [A, Moved extends '' ? '0' : TrimZeros<Moved>]
+	A extends '0' ? ['0', Moved extends '' ? '0' : TrimZeros<Moved>]
+		: B extends '1' ? [A, Moved extends '' ? '0' : TrimZeros<Moved>]
 		: [A, B] extends [`${infer First}${infer RestA}`, `0${infer RestB}`]
 			? RestA extends '' ? ['0', TrimZeros<`${Moved}${First}`>] : DivideNatural<RestA, RestB, `${Moved}${First}`>
 			: (B extends `${infer Digit}${infer More}` ? More extends '' ? DivideByDigit<A, Digit> : SkipDigits<Reverse<A>, B, Multiples<B>> : never) extends [infer Quotient, infer Left extends string]
@@ -545,31 +547,15 @@ export type DivideByThousand<A> =
 /** The table has every single digit divided by a non-zero single digit. */
 export type DivideLong<A, B> =
 	A extends '0' ? B extends '0' ? '!attempt to divide by zero' : '0'
-		: B extends `0${string}`
-			? B extends `0${infer RestB}`
-				? RestB extends '' ? '!attempt to divide by zero'
-					: A extends `-${string}`
-						? A extends `-${infer Low}${infer RestA}`
-							? RestA extends '' ? '-1'
-								: RestB extends '1' ? Low extends '0' ? `-${RestA}` : `-${Increment<RestA>}`
-								: RestB extends 'A'
-									? Low extends '0'
-										? DivTen<RestA> extends [infer Quotient extends string, infer Left]
-											? Left extends '0' ? Negate<Quotient> : `-${Increment<Quotient>}`
-											: never
-										: `-${Increment<DivTenQuotient<RestA>>}`
-									: DivideNegShift<RestA, RestB, Low>
-							: never
-						: A extends `${string}${infer RestA}`
-							? RestA extends '' ? '0'
-								: RestB extends '1' ? RestA
-								: RestB extends 'A' ? DivTenQuotient<RestA>
-								: Divide<RestA, RestB>
-							: never
-				: never
+		: B extends `0${infer RestB}`
+			? RestB extends '' ? '!attempt to divide by zero'
+				: RestB extends '1' ? DivideByHundred<A>
+				: RestB extends 'A' ? DivideByThousand<A>
+				: A extends `-${infer Low}${infer RestA}` ? RestA extends '' ? '-1' : DivideNegShift<RestA, RestB, Low>
+				: A extends `${string}${infer RestA}` ? RestA extends '' ? '0' : Divide<RestA, RestB> : never
 			: NextDigit[B & string] extends infer NextB
 				? string extends NextB ? First<DivideBoth<A, B>>
-					: A extends `-${string}` ? A extends `-${infer DigitsA}` ? DivideNegByDigit<DigitsA, B & string> : never
+					: A extends `-${infer DigitsA}` ? DivideNegByDigit<DigitsA, B & string>
 					: B extends '1' ? A
 					: NextDigit[A & string] extends infer NextA
 						? string extends NextA ? First<DivideByDigit<A, B & string>> : '0'
@@ -594,9 +580,10 @@ export type Modulo<A, B> =
 			: never;
 
 export type ModuloLong<A, B> =
-	B extends Digit
-		? B extends '0' ? '!attempt to perform \'n%0\''
-			: A extends Digit ? A
-			: A extends `-${string}` ? Last<DivideBoth<A, B>>
-			: Last<DivideByDigit<A, B>>
-		: Last<DivideBoth<A, B>>;
+	A extends '0' ? B extends '0' ? '!attempt to perform \'n%0\'' : '0'
+		: B extends Digit
+			? B extends '0' ? '!attempt to perform \'n%0\''
+				: A extends Digit ? A
+				: A extends `-${string}` ? Last<DivideBoth<A, B>>
+				: Last<DivideByDigit<A, B>>
+			: Last<DivideBoth<A, B>>;

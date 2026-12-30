@@ -22,6 +22,7 @@ import type {
 	NotAnInteger,
 	OrderOf,
 	Project,
+	Text,
 	TypeOf,
 } from './evaluate.ts';
 import type {
@@ -93,7 +94,7 @@ import type { FindThread, SetThread } from './threads.ts';
  * - `resumed` are the coroutines that are running, innermost first, as `[id, call that resumed it, builtin, outer]`
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
-export type World = [blocks: Record<string, any>, output: string, threads: unknown, resumed: unknown];
+export interface World { 0: Record<string, any>; 1: string; 2: unknown; 3: unknown; }
 
 /**
  * - `Code` is the instruction to run, `[operator, key, a, next, b, position]`, or the label of one
@@ -114,7 +115,7 @@ type Failed<Message, Code, Variables, Heap, Calls, W> = ['failed', Message, Code
 
 /** One that is a label goes on to the block with it. The next ones can be anything, since they are only looked at as they run. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- `Step` reads the parts by index, which costs less than a pattern
-type CallInstruction = readonly [operator: string, key: any, a: any, next: any, b: any, position: any];
+interface CallInstruction { 0: string; 1: any; 2: any; 3: any; 4: any; 5: any; }
 type Instruction = string | CallInstruction;
 
 /** An instruction that only says where results go, for calls that the program did not make itself. */
@@ -221,12 +222,12 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 							? W[0][Label] extends infer Start extends Instruction
 								? Bind<Start[1], Code[4], Variables, Heap, Captured> extends infer Inner extends string
 									? Inner extends `${string}›!${string}` ? Failed<Inner, Code, Variables, Heap, Calls, W>
-										: Start[2] extends 'self'
+										: (Start[2] extends 'self'
 											? (W[2] extends 'pure' ? NineFrames<Calls> : true) extends true
-												? RunPure<Start[3], Inner, `⟨${Callee}⟩#${Label}@${Captured}⟨`, W[0]> extends ['finished', infer Values, `⟨${Callee}⟩#${Label}@${Captured}⟨`, '']
-													? StepWith<Code[3], Deliver<Code[1], Values, Variables>, Heap, Calls, W, F['n']>
-													: Step<Start[3], Inner, Heap, [Code, Variables, Calls], W, F['n']>
-												: Step<Start[3], Inner, Heap, [Code, Variables, Calls], W, F['n']>
+												? RunPure<Start[3], Inner, `⟨${Callee}⟩#${Label}@${Captured}⟨`, W[0]>
+												: 0
+											: 0) extends ['finished', infer Values, `⟨${Callee}⟩#${Label}@${Captured}⟨`, '']
+											? StepWith<Code[3], Deliver<Code[1], Values, Variables>, Heap, Calls, W, F['n']>
 											: Step<Start[3], Inner, Heap, [Code, Variables, Calls], W, F['n']>
 									: never
 								: never
@@ -235,12 +236,27 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 									? Value extends `!${string}` ? Failed<Value, Code, Variables, Heap, Calls, W>
 										: StepWith<Code[3], Deliver<Code[1], [Value], Variables>, Heap, Calls, W, F['n']>
 									: never
-								: Inserted<Callee, Code[4], Variables, Heap> extends infer Changed extends `${string}⟨` ? StepWith<Code[3], Deliver<Code[1], [], Variables>, Changed, Calls, W, F['n']>
-								: Callee extends `!${string}` ? Failed<Callee, Code, Variables, Heap, Calls, W>
-								: EvaluateList<Code[4], Variables, Heap> extends infer Values
-									? FindError<Values> extends '' ? Enter<Callee, Values, Heap, [Code, Variables, Calls], W, F['n']['n'], WithOrigin<Callee, Code, Variables>>
-										: Failed<FindError<Values>, Code, Variables, Heap, Calls, W>
-									: never
+								: Callee extends ':print'
+									? Code[4] extends [infer Arg]
+										? Heap extends `${string}."__tostring⟩${string}`
+											? EnterCall<Callee, Code, Variables, Heap, Calls, W, F['n']['n']>
+											: Evaluate<Arg, Variables, Heap> extends infer Value extends string
+												? Value extends `${'!' | '{'}${string}`
+													? Value extends `!${string}` ? Failed<Value, Code, Variables, Heap, Calls, W>
+														: Enter<Callee, [Value], Heap, [Code, Variables, Calls], W, F['n']['n'], WithOrigin<Callee, Code, Variables>>
+													: (Value extends `"${infer Content}` ? Content : Text<Value>) extends infer Shown extends string
+														? StepWith<Code[3], Code[1] extends '' ? Variables : Deliver<Code[1], [], Variables>, Heap, Calls, [W[0], `${W[1]}${Shown}\n`, W[2], W[3]], F['n']>
+														: never
+												: never
+										: EnterCall<Callee, Code, Variables, Heap, Calls, W, F['n']['n']>
+									: Inserted<Callee, Code[4], Variables, Heap> extends infer Changed extends `${string}⟨` ? StepWith<Code[3], Deliver<Code[1], [], Variables>, Changed, Calls, W, F['n']>
+									: Callee extends `!${string}` ? Failed<Callee, Code, Variables, Heap, Calls, W>
+									: EvaluateList<Code[4], Variables, Heap> extends infer Values
+										? FindError<Values> extends infer Err
+											? Err extends '' ? Enter<Callee, Values, Heap, [Code, Variables, Calls], W, F['n']['n'], WithOrigin<Callee, Code, Variables>>
+												: Failed<Err, Code, Variables, Heap, Calls, W>
+											: never
+										: never
 						: never
 					: Code extends string ? Step<W[0][Code], Variables, Heap, Calls, W, F['n']>
 					: Code[0] extends 'each' ? Each<Code, Variables, Heap, Calls, W, F['n']['n']>
@@ -254,9 +270,12 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 							? Evaluate<Code[2][0], Variables, Heap> extends infer From extends string
 								? Evaluate<Code[2][1], Variables, Heap> extends infer To extends string
 									? IsAfter<From, To> extends infer Skipped
-										? Skipped extends 'nil' ? Step<['for by', Code[1], Code[2], Code[3], Code[4], Code[5]], Variables, Heap, Calls, W, F['n']>
-											: Skipped extends 'true' ? Step<W[0][Code[4]], Variables, Heap, Calls, W, F['n']>
-											: Step<W[0][Code[3]], `${Code[1]}${From}¦${To}¦${Variables}`, Heap, Calls, W, F['n']>
+										? (Skipped extends 'nil' ? [['for by', Code[1], Code[2], Code[3], Code[4], Code[5]], Variables]
+											: Skipped extends 'true' ? [W[0][Code[4]], Variables]
+											: [W[0][Code[3]], `${Code[1]}${From}¦${To}¦${Variables}`]
+										) extends [infer NextCode extends Instruction, infer NextVars extends string]
+											? Step<NextCode, NextVars, Heap, Calls, W, F['n']>
+											: never
 										: never
 									: never
 								: never
@@ -269,13 +288,11 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 									: never
 								: Code[0] extends 'returns'
 									? EvaluateList<Code[2], Variables, Heap> extends infer Values
-										? FindError<Values> extends '' ? Return<Values, Heap, Calls, W, F['n']['n']>
-											: Failed<FindError<Values>, Code, Variables, Heap, Calls, W>
+										? FindError<Values> extends infer Err ? Err extends '' ? Return<Values, Heap, Calls, W, F['n']['n']> : Failed<Err, Code, Variables, Heap, Calls, W> : never
 										: never
 									: Code[0] extends 'tail call'
 										? [Evaluate<Code[2], Variables, Heap>, EvaluateList<Code[4], Variables, Heap>] extends [infer Callee, infer Values extends unknown[]]
-											? FindError<[Callee, ...Values]> extends '' ? Enter<Callee, Values, Heap, Calls, W, F['n']['n'], WithOrigin<Callee, Code, Variables>>
-												: Failed<FindError<[Callee, ...Values]>, Code, Variables, Heap, Calls, W>
+											? FindError<[Callee, ...Values]> extends infer Err ? Err extends '' ? Enter<Callee, Values, Heap, Calls, W, F['n']['n'], WithOrigin<Callee, Code, Variables>> : Failed<Err, Code, Variables, Heap, Calls, W> : never
 											: never
 										: Code[0] extends 'to close' | 'close' | 'raise' ? Closing<Code, Variables, Heap, Calls, W, F['n']['n']>
 										: Rare<Code, Variables, Heap> extends infer Result
@@ -284,20 +301,29 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 												: Failed<Result, Code, Variables, Heap, Calls, W>
 											: never;
 
+/** Fallback for slow calls (multi-arg `print` or `print` with `__tostring`). */
+type EnterCall<Callee, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
+	EvaluateList<Code[4], Variables, Heap> extends infer Values
+		? FindError<Values> extends infer Err
+			? Err extends '' ? Enter<Callee, Values, Heap, [Code, Variables, Calls], W, F, WithOrigin<Callee, Code, Variables>>
+				: Failed<Err, Code, Variables, Heap, Calls, W>
+			: never
+		: never;
+
 /** Evaluates three memoized keys sharing one projection so the compiler caches all three together. */
 type MemoKeys3<E1, E2, E3, Projected> =
 	[Evaluate<E1, Projected, ''>, Evaluate<E2, Projected, ''>, Evaluate<E3, Projected, ''>] extends infer Keys ? Keys : never;
 
 type Inc3Count<Table extends string, K1 extends string, F1, K2 extends string, F2, K3 extends string, F3, Heap> =
-	Index<Table, K1, Heap> extends infer V1 extends string
+	Index<Table, K1, Heap> extends infer V1
 		? V1 extends `!${string}` ? '!'
 			: (F2 extends 1
 				? Table extends `{${infer Id}`
 					? Heap extends `${string}⟨{${Id}^⟩${string}` ? '!' : K2
 					: '!'
-				: Index<Table, K2, Heap>) extends infer V2 extends string
+				: Index<Table, K2, Heap>) extends infer V2
 				? V2 extends `!${string}` ? '!'
-					: Index<Table, K3, Heap> extends infer V3 extends string
+					: Index<Table, K3, Heap> extends infer V3
 						? V3 extends `!${string}` ? '!'
 							: (F1 extends 1 ? '0' : V1 extends Falsy ? '0' : '1') extends infer C1 extends string
 								? (F2 extends 1 ? C1 : V2 extends Falsy ? C1 : NextDigit[C1]) extends infer C2 extends string
@@ -315,7 +341,9 @@ type Inc3Delta<Table extends string, Spec, Variables, Heap> =
 			? Inc3Count<Table, K1, F1, K2, F2, K3, F3, Heap>
 			: '!'
 		: Spec extends [infer K1, infer F1, infer K2, infer F2, infer K3, infer F3]
-			? Inc3Count<Table, Evaluate<K1, Variables, Heap> & string, F1, Evaluate<K2, Variables, Heap> & string, F2, Evaluate<K3, Variables, Heap> & string, F3, Heap>
+			? [Evaluate<K1, Variables, Heap>, Evaluate<K2, Variables, Heap>, Evaluate<K3, Variables, Heap>] extends [infer V1 extends string, infer V2 extends string, infer V3 extends string]
+				? Inc3Count<Table, V1, F1, V2, F2, V3, F3, Heap>
+				: '!'
 			: '!';
 
 type UnfuseInc3<Var, Next, Orig> =
@@ -512,36 +540,41 @@ type OnlyClosing<Calls> =
 		: [];
 
 type EnterCoroutine<Name, Values, Heap extends string, Calls, W extends World, F extends Fuel, Code> =
-	Name extends 'coroutine.create' | 'coroutine.wrap'
-		? Allocate<Heap> extends [infer Id extends string, infer Changed extends string]
-			? TypeOf<FirstOf<Values>> extends 'function'
-				? Return<[Name extends 'coroutine.wrap' ? `:wrap ${Id}` : `@${Id}`], `${Changed}@${Id}⟩${FirstOf<Values> & string}⟨`, Calls, [W[0], W[1], [Id, ['start', FirstOf<Values>], W[2]], W[3]], F['n']>
-				: Failed<Mismatch<Name, Values>, Code, '', Heap, Calls, W>
-			: never
-		: Name extends 'coroutine.yield'
-			? W[3] extends [infer Id, infer Resumer, infer Builtin, infer Outer]
-				? SetThread<W[2], Id, ['suspended', Calls]> extends infer Threads
-					? Return<Builtin extends 'resume' ? Values extends unknown[] ? ['true', ...Values] : never : Values, Heap, Resumer, [W[0], W[1], Threads, Outer], F['n']>
-					: never
-				: Failed<'!attempt to yield from outside a coroutine', Code, '', Heap, Calls, W>
-			: Name extends 'coroutine.isyieldable' ? Return<[W[3] extends [] ? 'false' : 'true'], Heap, Calls, W, F['n']>
-			: Name extends 'coroutine.running' ? Return<W[3] extends [infer Id extends string, ...unknown[]] ? [`@${Id}`, 'false'] : ['@0', 'true'], Heap, Calls, W, F['n']>
-			: Name extends `wrap ${infer Id}` ? Resume<Id, 'wrap', Values, Heap, Calls, W, F['n'], Code>
-			: Values extends [`@${infer Id}`, ...infer Rest]
-				? Name extends 'coroutine.resume' ? Resume<Id, 'resume', Rest, Heap, Calls, W, F['n'], Code>
-					: FindThread<W[2], Id> extends infer State
+	Name extends `wrap ${infer Id}` ? Resume<Id, 'wrap', Values, Heap, Calls, W, F['n'], Code>
+		: [Name, Values] extends ['coroutine.resume', [`@${infer Id}`, ...infer Rest]] ? Resume<Id, 'resume', Rest, Heap, Calls, W, F['n'], Code>
+		: (Name extends 'coroutine.create' | 'coroutine.wrap'
+			? Allocate<Heap> extends [infer Id extends string, infer Changed extends string]
+				? TypeOf<FirstOf<Values>> extends 'function'
+					? [[Name extends 'coroutine.wrap' ? `:wrap ${Id}` : `@${Id}`], `${Changed}@${Id}⟩${FirstOf<Values> & string}⟨`, Calls, [W[0], W[1], [Id, ['start', FirstOf<Values>], W[2]], W[3]]]
+					: Mismatch<Name, Values>
+				: never
+			: Name extends 'coroutine.yield'
+				? W[3] extends [infer Id, infer Resumer, infer Builtin, infer Outer]
+					? SetThread<W[2], Id, ['suspended', Calls]> extends infer Threads
+						? [Builtin extends 'resume' ? Values extends unknown[] ? ['true', ...Values] : never : Values, Heap, Resumer, [W[0], W[1], Threads, Outer]]
+						: never
+					: '!attempt to yield from outside a coroutine'
+				: Name extends 'coroutine.isyieldable' ? [[W[3] extends [] ? 'false' : 'true'], Heap, Calls, W]
+				: Name extends 'coroutine.running' ? [W[3] extends [infer Id extends string, ...unknown[]] ? [`@${Id}`, 'false'] : ['@0', 'true'], Heap, Calls, W]
+				: Values extends [`@${infer Id}`, ...unknown[]]
+					? FindThread<W[2], Id> extends infer State
 						? Name extends 'coroutine.status'
-							? Return<[State extends 'dead' | ['failed', unknown] ? '"dead' : State extends 'running' ? W[3] extends [Id, ...unknown[]] ? '"running' : '"normal' : '"suspended'], Heap, Calls, W, F['n']>
+							? [[State extends 'dead' | ['failed', unknown] ? '"dead' : State extends 'running' ? W[3] extends [Id, ...unknown[]] ? '"running' : '"normal' : '"suspended'], Heap, Calls, W]
 							: State extends 'running'
-								? W[3] extends [Id, ...unknown[]] ? Return<[], Heap, OnlyClosing<Calls>, W, F['n']> : Failed<'!cannot close a normal coroutine', Code, '', Heap, Calls, W>
+								? W[3] extends [Id, ...unknown[]] ? [[], Heap, OnlyClosing<Calls>, W] : '!cannot close a normal coroutine'
 								: SetThread<W[2], Id, 'running'> extends infer Threads
 									? [W[0], W[1], Threads, [Id, Calls, 'close', W[3]]] extends infer W2 extends World
-										? State extends ['failed', [infer Value, infer Saved]] ? Unwind<Value, Heap, OnlyClosing<Saved>, W2>
-											: Return<[], Heap, State extends ['suspended', infer Saved] ? OnlyClosing<Saved> : [], W2, F['n']>
+										? State extends ['failed', [infer Value, infer Saved]] ? ['unwind', Value, OnlyClosing<Saved>, W2]
+											: [[], Heap, State extends ['suspended', infer Saved] ? OnlyClosing<Saved> : [], W2]
 										: never
 									: never
 						: never
-				: Failed<Mismatch<Name, Values>, Code, '', Heap, Calls, W>;
+					: Mismatch<Name, Values>
+		) extends infer Outcome
+			? Outcome extends ['unwind', infer Value, infer SavedCalls, infer W2 extends World] ? Unwind<Value, Heap, SavedCalls, W2>
+				: Outcome extends [infer Res, infer Heap2 extends string, infer Calls2, infer W2 extends World] ? Return<Res, Heap2, Calls2, W2, F['n']>
+				: Failed<Outcome, Code, '', Heap, Calls, W>
+			: never;
 
 type Resume<Id, Builtin, Values, Heap extends string, Calls, W extends World, F extends Fuel, Code> =
 	FindThread<W[2], Id> extends infer State
@@ -611,44 +644,44 @@ type Ok<Next, Variables, Heap> = ['ok', Next, Variables, Heap];
 /** Instructions that do not run every time around a loop. Gives the next one, the variables and the heap, or an error. */
 type Rare<Code, Variables extends string, Heap extends string> =
 	Code extends [infer Operator, infer Key extends string, infer A, infer Next, infer B, infer Position]
-		? Operator extends 'table'
+		? Operator extends 'table' | 'for by' | 'in'
 			? EvaluateList<A, Variables, Heap> extends infer Values
-				? FindError<Values> extends `!${string}` ? FindError<Values>
-					: NewTable<Heap, Values> extends [infer Table extends string, infer Heap2 extends string]
-						? B extends [] ? Ok<Next, Deliver<Key, [Table], Variables>, Heap2>
-							: SetKeys<Heap2, Table, B, Variables, Heap, Heap2> extends infer Heap3
-								? Heap3 extends `!${string}` ? Heap3 : Ok<Next, Deliver<Key, [Table], Variables>, Heap3>
-								: never
+				? Operator extends 'for by' ? StartFor<Values, Code, Variables, Heap>
+					: FindError<Values> extends infer Err
+						? Err extends `!${string}` ? Err
+							: Operator extends 'table'
+								? NewTable<Heap, Values> extends [infer Table extends string, infer Heap2 extends string]
+									? (B extends [] ? Heap2 : SetKeys<Heap2, Table, B, Variables, Heap, Heap2>) extends infer Heap3
+										? Heap3 extends `!${string}` ? Heap3 : Ok<Next, Deliver<Key, [Table], Variables>, Heap3>
+										: never
+									: never
+								: (Values extends [infer Iterator extends string, infer State extends string, infer First extends string, ...infer More]
+									? [More extends [] | ['nil', ...unknown[]] ? Next : ['to close', Key, '(for state)', Next, FirstOf<More>, Position], Iterator, State, First]
+									: Values extends [infer Iterator extends string, infer State extends string] ? [Next, Iterator, State, 'nil']
+									: [Next, FirstOf<Values> & string, 'nil', 'nil']
+								) extends [infer After, infer Iterator extends string, infer State extends string, infer First extends string]
+									? Ok<After, StartEach<B, First, `${Key}${Iterator}›${State}¦`, Variables>, Heap>
+									: never
 						: never
 				: never
 			: Operator extends 'function'
 				? Allocate<Heap> extends [infer Id extends string, infer Heap2 extends string]
 					? Ok<Next, `${Key}(${Id}¦${Variables}`, `${Heap2}(${Id}⟩#${A & string}@⟩¦${Key}(${Id}¦${Variables}⟨`>
 					: never
-				: Operator extends 'for by' ? StartFor<EvaluateList<A, Variables, Heap>, Code, Variables, Heap>
-				: Operator extends 'in'
-					? EvaluateList<A, Variables, Heap> extends infer Values
-						? FindError<Values> extends `!${string}` ? FindError<Values>
-							: Values extends [infer Iterator extends string, infer State extends string, infer First extends string, ...infer More]
-								? Ok<More extends [] | ['nil', ...unknown[]] ? Next : ['to close', Key, '(for state)', Next, FirstOf<More>, Position], StartEach<B, First, `${Key}${Iterator}›${State}¦`, Variables>, Heap>
-								: Values extends [infer Iterator extends string, infer State extends string] ? Ok<Next, StartEach<B, 'nil', `${Key}${Iterator}›${State}¦`, Variables>, Heap>
-								: Ok<Next, StartEach<B, 'nil', `${Key}${FirstOf<Values> & string}›nil¦`, Variables>, Heap>
+				: Operator extends 'bind'
+					? Unpack<Read<Variables, '‹%›'>> extends infer Values
+						? FirstOf<Values> extends 'nil' ? Ok<Next, Variables, Heap> : Ok<B, BindNames<A, Values, Variables>, Heap>
 						: never
-					: Operator extends 'bind'
-						? Unpack<Read<Variables, '‹%›'>> extends infer Values
-							? FirstOf<Values> extends 'nil' ? Ok<Next, Variables, Heap> : Ok<B, BindNames<A, Values, Variables>, Heap>
+					: Operator extends 'box' ? BoxEach<A, Variables, Heap> extends [infer Boxed, infer Heap2] ? Ok<Next, Boxed, Heap2> : never
+					: Operator extends 'undefined' ? Evaluate<A, Variables, Heap> extends 'nil' ? Ok<Next, Variables, Heap> : `!global '${B & string}' already defined`
+					: Operator extends 'patch'
+						? A extends unknown[] ? Ok<Patch<A, B, Read<Variables, '‹*›'>>, Variables, Heap> : never
+						: Evaluate<A, Variables, Heap> extends infer Value extends string
+							? Value extends `!${string}` ? Value
+								: Operator extends 'new box'
+									? Allocate<Heap> extends [infer Id extends string, infer Heap2 extends string] ? Ok<Next, `${Key}&${Id}¦${Variables}`, `${Heap2}&${Id}⟩${Value}⟨`> : never
+									: Ok<Operator extends 'merge' ? Exclude<Next, 0> : (Value extends Falsy ? 'or' : 'and') extends Operator ? B : Next, `${Key}${Value}¦${Variables}`, Heap>
 							: never
-						: Operator extends 'box' ? BoxEach<A, Variables, Heap> extends [infer Boxed, infer Heap2] ? Ok<Next, Boxed, Heap2> : never
-						: Operator extends 'undefined' ? Evaluate<A, Variables, Heap> extends 'nil' ? Ok<Next, Variables, Heap> : `!global '${B & string}' already defined`
-						: Operator extends 'patch'
-							? A extends unknown[] ? Ok<Patch<A, B, Read<Variables, '‹*›'>>, Variables, Heap> : never
-							: Evaluate<A, Variables, Heap> extends infer Value extends string
-								? Value extends `!${string}` ? Value
-									: Operator extends 'new box'
-										? Allocate<Heap> extends [infer Id extends string, infer Heap2 extends string] ? Ok<Next, `${Key}&${Id}¦${Variables}`, `${Heap2}&${Id}⟩${Value}⟨`> : never
-										: Operator extends 'merge' ? Ok<Exclude<Next, 0>, `${Key}${Value}¦${Variables}`, Heap>
-										: Ok<(Value extends Falsy ? 'or' : 'and') extends Operator ? B : Next, `${Key}${Value}¦${Variables}`, Heap>
-								: never
 		: never;
 
 type BoxEach<Names, Variables extends string, Heap extends string> =
@@ -823,9 +856,13 @@ type HandlerAbove<Calls, Handling extends unknown[] = []> =
 
 type ErrorValue<Message, Code, Calls, Source, Blocks> =
 	Message extends `!¦${infer Value}` ? Value
-		: Message extends `!^^${infer Text}` ? ProgramCall<Calls> extends infer Caller ? `"${LinePrefix<PositionOf<Caller>, Source, Blocks>}${WithName<Text, Caller>}` : never
-		: Message extends `!^${infer Level}^${infer Text}` ? `"${LinePrefix<CallerPosition<Calls, Code extends ['tail call', ...unknown[]] ? SubtractOne<Level> : Level>, Source, Blocks>}${Text}`
-		: Message extends `!${infer Text}` ? `"${LinePrefix<PositionOf<Code>, Source, Blocks>}${Text}` : never;
+		: (Message extends `!^^${infer Text}`
+			? ProgramCall<Calls> extends infer Caller ? [PositionOf<Caller>, WithName<Text, Caller>] : never
+			: Message extends `!^${infer Level}^${infer Text}` ? [CallerPosition<Calls, Code extends ['tail call', ...unknown[]] ? SubtractOne<Level> : Level>, Text]
+			: Message extends `!${infer Text}` ? [PositionOf<Code>, Text] : never
+		) extends [infer Pos, infer Text extends string]
+			? `"${LinePrefix<Pos, Source, Blocks>}${Text}`
+			: never;
 
 type WithName<Text, Code> = Text extends `bad argument #${infer Position} to '${infer Name}' (${infer Reason}` ? ArgumentError<Position, Name, Reason, Code> : Text & string;
 

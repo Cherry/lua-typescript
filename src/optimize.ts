@@ -84,7 +84,8 @@ type Join<Operator, A, B, NamesA, NamesB, Names> =
 	Names extends [unknown, unknown, unknown, unknown, unknown, ...unknown[]] ? Apart<Operator, A, B, NamesA, NamesB> : [[Operator, A, B], Names];
 
 type Apart<Operator, A, B, NamesA, NamesB> =
-	[Memo<A, NamesA>, Memo<B, NamesB>] extends [infer FastA, infer FastB] ? [[Operator, FastA, FastB], 0] : never;
+	Operator extends '' ? never
+		: [Memo<A, NamesA>, Memo<B, NamesB>] extends [infer FastA, infer FastB] ? [[Operator, FastA, FastB], 0] : never;
 
 type Merge<A extends unknown[], B> =
 	B extends [infer First, ...infer Rest] ? Merge<First extends A[number] ? A : [...A, First], Rest> : A;

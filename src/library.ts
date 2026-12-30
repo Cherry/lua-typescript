@@ -163,14 +163,15 @@ type GlobalCells<Libraries extends string, Uses extends '_G'> =
 type IsInLibrary<Name extends string> = Name extends BuiltinName ? true : string extends Constants[Name] ? false : true;
 
 type LibraryUse<Tokens, Name extends string> =
-	Tokens extends `${infer Before}‹${Name}›¦${infer After}`
-		? Before extends `${string}${'.' | ':'}¦` ? LibraryUse<After, Name>
-			: After extends `.¦‹${infer Field}›¦${infer Then}`
-				? IsInLibrary<`${Name}.${Field}`> extends true
-					? Then extends `=¦${string}` ? `+${Name}` : Before extends `${string}function¦` ? `+${Name}` : LibraryUse<After, Name>
+	Tokens extends '' ? ''
+		: Tokens extends `${infer Before}‹${Name}›¦${infer After}`
+			? Before extends `${string}${'.' | ':'}¦` ? LibraryUse<After, Name>
+				: After extends `.¦‹${infer Field}›¦${infer Then}`
+					? IsInLibrary<`${Name}.${Field}`> extends true
+						? Then extends `=¦${string}` ? `+${Name}` : Before extends `${string}function¦` ? `+${Name}` : LibraryUse<After, Name>
+						: `+${Name}`
 					: `+${Name}`
-				: `+${Name}`
-		: '';
+			: '';
 
 /**
  * Which libraries a program needs as tables. Most programs only call their functions, and the parser finds those without
@@ -346,39 +347,39 @@ export type Pure<Name, Arguments, Heap> =
 
 type PureOfAny<Name, Arguments, Heap> =
 	Name extends 'string.char' ? Characters<Arguments>
-		: Arguments extends [infer A extends string, ...unknown[]]
+		: (Arguments extends [infer A extends string, ...unknown[]]
 			? Name extends `string.${string}`
 				? [TextOfString<A>] extends [infer Content extends string]
-					? [Content] extends [never] ? Mismatch<Name, Arguments>
+					? [Content] extends [never] ? 0
 						: StringFunction<Name, Content, AsInteger<Second<Arguments>>, Name extends 'string.rep' ? Third<Arguments> : AsInteger<Third<Arguments>>, Arguments, Heap>
 					: never
-				: Name extends 'math.max' ? Largest<Tail<Arguments>, A, '<'>
-				: Name extends 'math.min' ? Largest<Tail<Arguments>, A, '>'>
+				: Name extends 'math.max' | 'math.min' ? Largest<Tail<Arguments>, A, Name extends 'math.max' ? '<' : '>'>
 				: Name extends 'math.abs' | 'math.floor' | 'math.ceil' | FloatFunctionName
 					? ToNumber<A> extends infer Number
 						? TypeOf<Number> extends 'number'
 							? Name extends FloatFunctionName ? FloatFunctionOf<Name, Number, Second<Arguments>, Arguments>
 								: Number extends `.${string}` ? Round<Name, Number>
 								: Name extends 'math.abs' ? Number extends `-${string}` ? Negate<Number> : Number : Number
-							: Mismatch<Name, Arguments>
+							: 0
 						: never
 					: Name extends 'math.tointeger' ? A extends `!${string}` ? A : AsInteger<A> extends infer Whole ? IsInteger<Whole> extends true ? Whole : 'nil' : never
 					: Name extends 'math.type' ? A extends `!${string}` ? A : TypeOf<A> extends 'number' ? A extends `.${string}` ? '"float' : '"integer' : 'nil'
-					: Name extends 'math.ult' | 'math.fmod' ? OnTwo<Name, Checked<Name, Arguments, Signatures[Name]>>
-					: Name extends 'tostring' ? ToString<A, Heap>
-					: Name extends 'type' ? A extends `!${string}` ? A : `"${TypeOf<A>}`
-					: Name extends 'tonumber' ? Second<Arguments> extends 'nil' ? ToNumber<A> : ToNumberIn<A, AsInteger<Second<Arguments>>>
-					: Name extends 'table.concat' ? Concatenated<Checked<Name, Arguments, Signatures[Name]>, Heap>
-					: Name extends 'getmetatable'
-						? ReadMetatable<A, Heap> extends infer Metatable extends string
-							? ReadHeap<Heap, `${Metatable}."__metatable`> extends infer Protected ? Protected extends 'nil' ? Metatable : Protected : never
-							: never
-						: Name extends 'rawlen' ? A extends `"${infer Content}` ? Length<Content> : A extends `{${string}` ? ReadHeap<Heap, `${A}#`> : Mismatch<Name, Arguments>
-						: Arguments extends [unknown, unknown, ...unknown[]]
-							? Name extends 'rawequal' ? Equal<A, Second<Arguments>, ''>
-								: [A, KeyOf<Second<Arguments>>] extends [`{${string}`, infer Key extends string] ? ReadHeap<Heap, `${A}.${Key}`> : Mismatch<Name, Arguments>
-							: Mismatch<Name, Arguments>
-			: Mismatch<Name, Arguments>;
+					: Name extends 'math.ult' | 'math.fmod' | 'table.concat'
+						? Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Name extends 'table.concat' ? Concatenated<Good, Heap> : OnTwo<Name, Good> : never
+						: Name extends 'tostring' ? ToString<A, Heap>
+						: Name extends 'type' ? A extends `!${string}` ? A : `"${TypeOf<A>}`
+						: Name extends 'tonumber' ? Second<Arguments> extends infer Base ? Base extends 'nil' ? ToNumber<A> : ToNumberIn<A, AsInteger<Base>> : never
+						: Name extends 'getmetatable'
+							? ReadMetatable<A, Heap> extends infer Metatable extends string
+								? ReadHeap<Heap, `${Metatable}."__metatable`> extends infer Protected ? Protected extends 'nil' ? Metatable : Protected : never
+								: never
+							: Name extends 'rawlen' ? A extends `"${infer Content}` ? Length<Content> : A extends `{${string}` ? ReadHeap<Heap, `${A}#`> : 0
+							: Arguments extends [unknown, infer B, ...unknown[]]
+								? Name extends 'rawequal' ? Equal<A, B, ''>
+									: [A, KeyOf<B>] extends [`{${string}`, infer Key extends string] ? ReadHeap<Heap, `${A}.${Key}`> : 0
+								: 0
+			: 0
+		) extends infer Result ? Result extends 0 ? Mismatch<Name, Arguments> : Result : never;
 
 type ToNumberIn<Value, Base> =
 	[Value, IsInteger<Base>] extends [`"${string}`, true]
@@ -569,18 +570,19 @@ type CallOnTable<Name, Table extends string, Arguments, Heap extends string> =
 		: Name extends 'ipairs' ? [[':ipairs.next', Table, '0'], Heap, '']
 		: Name extends 'table.insert' ? HeapOrError<InsertInto<Heap, Arguments>, []>
 		: Name extends 'table.remove'
-			? Second<Arguments> extends 'nil' ? RemoveFrom<Heap, Table, 'nil'>
-				: Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Good extends [unknown, infer Position] ? RemoveFrom<Heap, Table, Position> : Good : never
+			? (Second<Arguments> extends 'nil' ? ['nil'] : Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Good extends [unknown, infer Position] ? [Position] : Good : never) extends infer Pos
+				? Pos extends [infer P] ? RemoveFrom<Heap, Table, P> : Pos
+				: never
 			: Name extends 'table.unpack' ? ValuesOrError<Heap, UnpackChecked<Checked<Name, Arguments, Signatures[Name]>, Heap>>
-			: Arguments extends [unknown] ? Mismatch<Name, Arguments>
 			: Name extends 'setmetatable'
-				? Second<Arguments> extends infer Metatable extends string
-					? Heap extends `${string}."__metatable⟩${string}`
-						? HandlerOf<Table, '__metatable', Heap> extends 'nil' ? SetMetatable<Heap, Table, Metatable> : '!cannot change a protected metatable'
-						: SetMetatable<Heap, Table, Metatable>
-					: never
-				: Arguments extends [unknown, unknown] ? Mismatch<Name, Arguments>
-				: SetRaw<Heap, Table, Second<Arguments> & string, Third<Arguments> & string> extends infer Changed ? Changed extends `!${infer Message}` ? `!¦"${Message}` : [[Table], Changed, ''] : never;
+				? Arguments extends [unknown, infer Metatable extends string, ...unknown[]]
+					? (Heap extends `${string}."__metatable⟩${string}` ? HandlerOf<Table, '__metatable', Heap> : 'nil') extends 'nil'
+						? SetMetatable<Heap, Table, Metatable>
+						: '!cannot change a protected metatable'
+					: Mismatch<Name, Arguments>
+				: Arguments extends [unknown, infer Key extends string, infer Val extends string, ...unknown[]]
+					? SetRaw<Heap, Table, Key, Val> extends infer Changed ? Changed extends `!${infer Message}` ? `!¦"${Message}` : [[Table], Changed, ''] : never
+					: Mismatch<Name, Arguments>;
 
 type SetMetatable<Heap extends string, Table extends string, Metatable extends string> =
 	Metatable extends `{${string}` ? [[Table], WriteHeap<Heap, `${Table}^`, Metatable>, '']

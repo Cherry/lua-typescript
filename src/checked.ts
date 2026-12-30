@@ -166,26 +166,28 @@ interface TypeNames {
 
 /** The error for arguments that a function could not use. */
 export type Mismatch<Name, Values> =
-	Values extends unknown[]
-		? FindError<Values> extends `!${infer Message}` ? `!${Message}`
-			: Checked<Name, Values, Signatures[Name & keyof Signatures]> extends infer Message ? Message extends string ? Message : `!${Name & string} is not supported` : never
-		: never;
+	Name extends '' ? never
+		: Values extends unknown[]
+			? FindError<Values> extends `!${infer Message}` ? `!${Message}`
+				: Checked<Name, Values, Signatures[Name & keyof Signatures]> extends infer Message ? Message extends string ? Message : `!${Name & string} is not supported` : never
+			: never;
 
 /** The arguments with the types that the function needs, or an error. 0 stands for one that is not there. */
 export type Checked<Name, Values, Signature, Position extends unknown[] = [0], Result extends unknown[] = []> =
-	Signature extends [`*${infer Kind}`]
-		? Values extends [infer Value, ...infer Rest]
-			? CheckOne<Name, Position['length'], Value, Kind> extends infer Good
-				? Good extends `!${string}` ? Good : Checked<Name, Rest, Signature, [...Position, 0], [...Result, Good]>
-				: never
-			: Result
-		: Signature extends [infer Kind, ...infer Kinds]
-			? (Values extends [infer Value, ...infer Rest] ? [Value, Rest] : [0, []]) extends [infer Value, infer Rest]
+	Values extends never ? never
+		: Signature extends [`*${infer Kind}`]
+			? Values extends [infer Value, ...infer Rest]
 				? CheckOne<Name, Position['length'], Value, Kind> extends infer Good
-					? Good extends `!${string}` ? Good : Checked<Name, Rest, Kinds, [...Position, 0], [...Result, Good]>
+					? Good extends `!${string}` ? Good : Checked<Name, Rest, Signature, [...Position, 0], [...Result, Good]>
 					: never
-				: never
-			: Result;
+				: Result
+			: Signature extends [infer Kind, ...infer Kinds]
+				? (Values extends [infer Value, ...infer Rest] ? [Value, Rest] : [0, []]) extends [infer Value, infer Rest]
+					? CheckOne<Name, Position['length'], Value, Kind> extends infer Good
+						? Good extends `!${string}` ? Good : Checked<Name, Rest, Kinds, [...Position, 0], [...Result, Good]>
+						: never
+					: never
+				: Result;
 
 export type CheckOne<Name, Position, Value, Kind> =
 	Kind extends `?${infer Needed}` ? Value extends 0 | 'nil' ? 'nil' : CheckOne<Name, Position, Value, Needed>
@@ -258,26 +260,28 @@ type CallOnText<Name, S extends string, Values> =
 type CallUtf8<Name, S extends string, Values> =
 	Name extends 'utf8.codes' ? Values extends [infer Lax] ? [IsTrue<Lax> extends 'true' ? ':utf8.next lax' : ':utf8.next', `"${S}`, '0'] : never
 		: Name extends 'utf8.next' | 'utf8.next lax' ? Values extends [infer Position] ? NextCode<S, Position, Name extends 'utf8.next' ? 'false' : 'true'> : never
-		: Name extends 'utf8.offset'
-			? Values extends [infer Count, infer Position]
-				? BytePosition<OrElse<Position, Count extends `-${string}` ? Increment<Length<S>> : '1'>, Length<S>> extends infer Start
-					? Start extends '0' ? '!bad argument #3 to \'utf8.offset\' (position out of bounds)'
-						: Compare<Start, Increment<Length<S>>> extends '>' ? '!bad argument #3 to \'utf8.offset\' (position out of bounds)' : OffsetOf<S, Count, Start>
+		: Length<S> extends infer Len
+			? Name extends 'utf8.offset'
+				? Values extends [infer Count, infer Position]
+					? BytePosition<OrElse<Position, Count extends `-${string}` ? Increment<Len> : '1'>, Len> extends infer Start
+						? Start extends '0' ? '!bad argument #3 to \'utf8.offset\' (position out of bounds)'
+							: Compare<Start, Increment<Len>> extends '>' ? '!bad argument #3 to \'utf8.offset\' (position out of bounds)' : OffsetOf<S, Count, Start>
+						: never
 					: never
-				: never
-			: Values extends [infer From, infer To, infer Lax]
-				? Name extends 'utf8.len'
-					? [StartAt<From, Length<S>>, EndAt<To, Length<S>>] extends [infer Start, infer End]
-						? From extends '0' ? '!bad argument #2 to \'utf8.len\' (initial position out of bounds)'
-							: Start extends 0 ? '!bad argument #2 to \'utf8.len\' (initial position out of bounds)'
-							: Compare<End, Length<S>> extends '>' ? '!bad argument #3 to \'utf8.len\' (final position out of bounds)'
-							: LengthOfText<Substring<S, Start, '-1'>, Start, End, IsTrue<Lax>>
-						: never
-					: BytePosition<OrElse<From, '1'>, Length<S>> extends infer Start
-						? EndAt<OrElse<To, Start>, Length<S>> extends infer End
-							? Start extends '0' ? '!bad argument #2 to \'utf8.codepoint\' (out of bounds)'
-								: Compare<End, Length<S>> extends '>' ? '!bad argument #3 to \'utf8.codepoint\' (out of bounds)'
-								: CodesOfText<Substring<S, Start, '-1'>, Start, End, IsTrue<Lax>>
+				: Values extends [infer From, infer To, infer Lax]
+					? Name extends 'utf8.len'
+						? [StartAt<From, Len>, EndAt<To, Len>] extends [infer Start, infer End]
+							? From extends '0' ? '!bad argument #2 to \'utf8.len\' (initial position out of bounds)'
+								: Start extends 0 ? '!bad argument #2 to \'utf8.len\' (initial position out of bounds)'
+								: Compare<End, Len> extends '>' ? '!bad argument #3 to \'utf8.len\' (final position out of bounds)'
+								: LengthOfText<Substring<S, Start, '-1'>, Start, End, IsTrue<Lax>>
 							: never
-						: never
-				: never;
+						: BytePosition<OrElse<From, '1'>, Len> extends infer Start
+							? EndAt<OrElse<To, Start>, Len> extends infer End
+								? Start extends '0' ? '!bad argument #2 to \'utf8.codepoint\' (out of bounds)'
+									: Compare<End, Len> extends '>' ? '!bad argument #3 to \'utf8.codepoint\' (out of bounds)'
+									: CodesOfText<Substring<S, Start, '-1'>, Start, End, IsTrue<Lax>>
+								: never
+							: never
+					: never
+			: never;

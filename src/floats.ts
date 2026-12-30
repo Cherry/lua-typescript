@@ -87,8 +87,8 @@ type IsShort<N> = N extends `${string}${string}${string}${string}${string}${stri
 
 /** The closest number that there is to Sign N * 2^Exponent, for N that is not negative. */
 export type Make<Sign extends string, N, Exponent> =
-	[Exponent, IsShort<N>] extends ['0', true] ? `.${Sign}${N & string}_0`
-		: N extends '0' ? `.${Sign}0_0`
+	N extends '0' ? `.${Sign}0_0`
+		: [Exponent, IsShort<N>] extends ['0', true] ? `.${Sign}${N & string}_0`
 		: BitLength<N> extends infer Bits
 			? Excess<Bits, Exponent> extends infer Extra
 				? Extra extends '0' | `-${string}` ? Fit<Sign, N, Exponent, Bits> : RoundOff<Sign, N, Exponent, Extra>
@@ -187,23 +187,27 @@ export type SignOf<F> = F extends `.-${string}` ? '-' : '';
 export type WithoutSign<F> = F extends `.-${infer Rest}` ? `.${Rest}` : F;
 type SignOfBoth<A, B> = SignOf<A> extends SignOf<B> ? '' : '-';
 
-export type MultiplyFloats<A, B, Sign extends string = SignOfBoth<A, B>> =
-	[WithoutSign<A>, WithoutSign<B>] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`] ? Make<Sign, Multiply<NA, NB>, Add<EA, EB>>
-		: A extends NotNumber ? A
+export type MultiplyFloats<A, B> =
+	A extends NotNumber ? A
 		: B extends NotNumber ? B
-		: '.0_0' extends WithoutSign<A> | WithoutSign<B> ? '.nan'
-		: `.${Sign}inf`;
+		: SignOfBoth<A, B> extends infer Sign extends string
+			? [WithoutSign<A>, WithoutSign<B>] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`] ? Make<Sign, Multiply<NA, NB>, Add<EA, EB>>
+				: '.0_0' extends WithoutSign<A> | WithoutSign<B> ? '.nan'
+				: `.${Sign}inf`
+			: never;
 
-export type DivideFloats<A, B, Sign extends string = SignOfBoth<A, B>> =
-	[WithoutSign<A>, WithoutSign<B>] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`]
-		? NB extends '0' ? NA extends '0' ? '.nan' : `.${Sign}inf`
-			: NA extends '0' ? `.${Sign}0_0`
-			: DivideNatural<NA, NB> extends [infer Whole, '0'] ? Make<Sign, Whole, Subtract<EA, EB>>
-			: MakeRatio<Sign, NA, NB, Subtract<EA, EB>>
-		: A extends NotNumber ? A
+export type DivideFloats<A, B> =
+	A extends NotNumber ? A
 		: B extends NotNumber ? B
-		: A extends Infinite ? B extends Infinite ? '.nan' : `.${Sign}inf`
-		: `.${Sign}0_0`;
+		: SignOfBoth<A, B> extends infer Sign extends string
+			? [WithoutSign<A>, WithoutSign<B>] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`]
+				? NB extends '0' ? NA extends '0' ? '.nan' : `.${Sign}inf`
+					: NA extends '0' ? `.${Sign}0_0`
+					: DivideNatural<NA, NB> extends [infer Whole, '0'] ? Make<Sign, Whole, Subtract<EA, EB>>
+					: MakeRatio<Sign, NA, NB, Subtract<EA, EB>>
+				: A extends Infinite ? B extends Infinite ? '.nan' : `.${Sign}inf`
+				: `.${Sign}0_0`
+			: never;
 
 /** The closest number to A / B * 2^Exponent. 55 bits of the quotient and one that says whether there is more are enough. */
 export type MakeRatio<Sign extends string, A, B, Exponent> =
@@ -218,12 +222,13 @@ export type MakeRatio<Sign extends string, A, B, Exponent> =
 
 /** Both as integers with the same exponent. */
 type Align<A, B> =
-	[A, B] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`]
-		? EA extends EB ? [Unsigned<NA>, Unsigned<NB>, EA]
-			: Subtract<EA, EB> extends infer Apart
-				? Apart extends `-${infer Distance}` ? [Unsigned<NA>, Multiply<Unsigned<NB>, TwoToThe<Distance>>, EA] : [Multiply<Unsigned<NA>, TwoToThe<Apart>>, Unsigned<NB>, EB]
-				: never
-		: never;
+	A extends '' ? never
+		: [A, B] extends [`.${infer NA}_${infer EA}`, `.${infer NB}_${infer EB}`]
+			? EA extends EB ? [Unsigned<NA>, Unsigned<NB>, EA]
+				: Subtract<EA, EB> extends infer Apart
+					? Apart extends `-${infer Distance}` ? [Unsigned<NA>, Multiply<Unsigned<NB>, TwoToThe<Distance>>, EA] : [Multiply<Unsigned<NA>, TwoToThe<Apart>>, Unsigned<NB>, EB]
+					: never
+			: never;
 
 type Unsigned<N> = N extends '-0' ? '0' : N;
 
@@ -319,13 +324,14 @@ type Mantissa<S> = S extends `${infer Whole}.${infer Fraction}` ? [Whole, Fracti
 
 /** A decimal numeral with a fraction or an exponent, in lowercase and without a sign, or nil. */
 export type ParseDecimal<S, Sign extends string = ''> =
-	(S extends `${infer Start}e${infer Power}` ? [Mantissa<Start>, ExponentOf<Power>] : [Mantissa<S>, '0']) extends [[infer Whole extends string, infer Fraction extends string], infer Power]
-		? Power extends 'nil' ? 'nil'
-			: `${Whole}${Fraction}` extends infer Digits
-				? Digits extends '' ? 'nil'
-					: IsDigits<Digits> extends true ? FromDecimal<Sign, FromText<Digits>, Subtract<Power, Length<Fraction>>> : 'nil'
-				: never
-		: never;
+	S extends '' ? 'nil'
+		: (S extends `${infer Start}e${infer Power}` ? [Mantissa<Start>, ExponentOf<Power>] : [Mantissa<S>, '0']) extends [[infer Whole extends string, infer Fraction extends string], infer Power]
+			? Power extends 'nil' ? 'nil'
+				: `${Whole}${Fraction}` extends infer Digits
+					? Digits extends '' ? 'nil'
+						: IsDigits<Digits> extends true ? FromDecimal<Sign, FromText<Digits>, Subtract<Power, Length<Fraction>>> : 'nil'
+					: never
+			: never;
 
 type HexadecimalDigits<S, Total = '0'> =
 	S extends `${infer Char}${infer Rest}`
@@ -334,13 +340,14 @@ type HexadecimalDigits<S, Total = '0'> =
 
 /** What comes after `0x` when that has a fraction or an exponent, in lowercase, or nil. */
 export type ParseHexadecimal<S> =
-	(S extends `${infer Start}p${infer Power}` ? [Mantissa<Start>, ExponentOf<Power>] : [Mantissa<S>, '0']) extends [[infer Whole extends string, infer Fraction extends string], infer Power]
-		? Power extends 'nil' ? 'nil'
-			: `${Whole}${Fraction}` extends infer Digits
-				? Digits extends '' ? 'nil'
-					: HexadecimalDigits<Digits> extends infer N ? N extends 'nil' ? 'nil' : Make<'', N, Subtract<Power, Multiply<Length<Fraction>, '4'>>> : never
-				: never
-		: never;
+	S extends '' ? 'nil'
+		: (S extends `${infer Start}p${infer Power}` ? [Mantissa<Start>, ExponentOf<Power>] : [Mantissa<S>, '0']) extends [[infer Whole extends string, infer Fraction extends string], infer Power]
+			? Power extends 'nil' ? 'nil'
+				: `${Whole}${Fraction}` extends infer Digits
+					? Digits extends '' ? 'nil'
+						: HexadecimalDigits<Digits> extends infer N ? N extends 'nil' ? 'nil' : Make<'', N, Subtract<Power, Multiply<Length<Fraction>, '4'>>> : never
+					: never
+			: never;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // To text
@@ -380,14 +387,15 @@ export type ExponentText<Power> =
 
 /** `Size` significant digits, as `[digits, power of the first one, exact]`. */
 export type Significant<F, Size> =
-	Expand<F> extends [infer Digits extends string, infer Places]
-		? Digits extends '0' ? ['0', '0', true]
-			: RoundDigits<Digits, Size> extends [infer Rounded extends string, infer Exact]
-				? SubtractOne<Subtract<Length<Digits>, Places>> extends infer Power
-					? Compare<Length<Rounded>, Size> extends '>' ? Exact extends true ? [Rounded, Power, true] : [Take<Rounded, Size>, AddOne<Power>, Exact] : [Rounded, Power, Exact]
+	F extends '' ? never
+		: Expand<F> extends [infer Digits extends string, infer Places]
+			? Digits extends '0' ? ['0', '0', true]
+				: RoundDigits<Digits, Size> extends [infer Rounded extends string, infer Exact]
+					? SubtractOne<Subtract<Length<Digits>, Places>> extends infer Power
+						? Compare<Length<Rounded>, Size> extends '>' ? Exact extends true ? [Rounded, Power, true] : [Take<Rounded, Size>, AddOne<Power>, Exact] : [Rounded, Power, Exact]
+						: never
 					: never
-				: never
-		: never;
+			: never;
 
 /** Like `%g` in C, which takes away the zeros at the end unless `Zeros` says to keep them. */
 export type General<Parts, Size, Zeros = false> =

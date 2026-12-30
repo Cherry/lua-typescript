@@ -113,7 +113,8 @@ export type Format<S, Values, Heap, Position extends unknown[] = [0, 0], Result 
 
 /** Zeros go between the sign or prefix and the digits, unless there is a precision for an integer. */
 type Padded<S extends string, Found, Width, Kind, Precision> =
-	Subtract<Width, Length<S>> extends `-${string}` ? S
+	S extends never ? never
+		: Subtract<Width, Length<S>> extends `-${string}` ? S
 		: Found extends `${string}-${string}` ? PadEnd<S, Width, ' '>
 		: Found extends `${string}0${string}`
 			? [Kind, Precision] extends ['d' | 'i' | 'u' | 'x' | 'X' | 'o', `${Decimal}${string}`] ? PadStart<S, Width, ' '>
@@ -132,9 +133,10 @@ type SignFor<Text extends string, Found> =
 
 /** The text without padding, or what the value should have been. */
 type Converted<Kind, Value extends string, Found, Precision, Heap> =
-	Kind extends 's'
-		? ToString<Value, Heap> extends infer Text ? Precision extends '' ? Text : Text extends `"${infer Content}` ? `"${Take<Content, SmallerOf<FromText<Precision>, Length<Content>>>}` : Text : never
-		: Kind extends 'p' ? TypeOf<Value> extends 'table' | 'function' | 'thread' ? ToString<Value, ''> extends `${string}: ${infer Address}` ? `"${Address}` : '"0x0' : Value extends `"${string}` ? '"0x0' : '"(null)'
+	Kind extends 's' | 'p'
+		? Kind extends 'p'
+			? TypeOf<Value> extends 'table' | 'function' | 'thread' ? ToString<Value, ''> extends `${string}: ${infer Address}` ? `"${Address}` : '"0x0' : Value extends `"${string}` ? '"0x0' : '"(null)'
+			: ToString<Value, Heap> extends infer Text ? Precision extends '' ? Text : Text extends `"${infer Content}` ? `"${Take<Content, SmallerOf<FromText<Precision>, Length<Content>>>}` : Text : never
 		: ToNumber<Value> extends infer Number
 			? TypeOf<Number> extends 'number'
 				? Kind extends 'd' | 'i' | 'u' | 'x' | 'X' | 'o' | 'c'
@@ -142,8 +144,9 @@ type Converted<Kind, Value extends string, Found, Precision, Heap> =
 						? Whole extends `.${string}` ? 'integer'
 							: (Kind extends 'c' ? ByteOf<Modulo<Whole, 'x2'>>
 								: Kind extends 'd' | 'i' ? DigitsWithSign<Whole, Precision, Found>
-								: Kind extends 'u' ? WithPrecision<ToText<ToUnsigned<Whole>>, Precision>
-								: InBase<Kind, ToUnsigned<Whole>, Found, Precision>) extends infer Text extends string ? `"${Text}` : never
+								: ToUnsigned<Whole> extends infer U
+									? Kind extends 'u' ? WithPrecision<ToText<U>, Precision> : InBase<Kind, U, Found, Precision>
+									: never) extends infer Text extends string ? `"${Text}` : never
 						: never
 					: FloatText<Kind, ToFloat<Number>, Found, Precision> extends infer Text extends string ? `"${SignFor<Text, Found>}` : never
 				: 'number'
@@ -186,23 +189,25 @@ type FloatText<Kind, F, Found, Precision> =
 		: Special<F>;
 
 type Fixed<F, Decimals, Alternate> =
-	Expand<F> extends [infer Digits extends string, infer Places]
-		? (Subtract<Places, Decimals> extends infer Extra
-			? Extra extends `-${infer Missing}` ? PadEnd<Digits, Add<Length<Digits>, Missing>, '0'>
-				: Extra extends '0' ? Digits
-				: RoundDigits<Digits, Subtract<Length<Digits>, Extra>> extends [infer Rounded, unknown] ? Rounded : never
-			: never) extends infer All extends string
-			? PadStart<All, Increment<Decimals>, '0'> extends infer Shown extends string
-				? Decimals extends '0' ? Alternate extends true ? `${Shown}.` : Shown
-					: Take<Shown, Subtract<Length<Shown>, Decimals>> extends infer Whole extends string ? Shown extends `${Whole}${infer Fraction}` ? `${Whole}.${Fraction}` : never : never
+	F extends '' ? never
+		: Expand<F> extends [infer Digits extends string, infer Places]
+			? (Subtract<Places, Decimals> extends infer Extra
+				? Extra extends `-${infer Missing}` ? PadEnd<Digits, Add<Length<Digits>, Missing>, '0'>
+					: Extra extends '0' ? Digits
+					: RoundDigits<Digits, Subtract<Length<Digits>, Extra>> extends [infer Rounded, unknown] ? Rounded : never
+				: never) extends infer All extends string
+				? PadStart<All, Increment<Decimals>, '0'> extends infer Shown extends string
+					? Decimals extends '0' ? Alternate extends true ? `${Shown}.` : Shown
+						: Take<Shown, Subtract<Length<Shown>, Decimals>> extends infer Whole extends string ? Shown extends `${Whole}${infer Fraction}` ? `${Whole}.${Fraction}` : never : never
+					: never
 				: never
-			: never
-		: never;
+			: never;
 
 type WithExponent<F, Decimals, Alternate> =
-	Significant<F, Increment<Decimals>> extends [infer Digits extends string, infer Power, unknown]
-		? PadEnd<Digits, Increment<Decimals>, '0'> extends `${infer First}${infer Rest}` ? `${First}${Rest extends '' ? Alternate extends true ? '.' : '' : `.${Rest}`}e${ExponentText<Power>}` : never
-		: never;
+	F extends '' ? never
+		: Significant<F, Increment<Decimals>> extends [infer Digits extends string, infer Power, unknown]
+			? PadEnd<Digits, Increment<Decimals>, '0'> extends `${infer First}${infer Rest}` ? `${First}${Rest extends '' ? Alternate extends true ? '.' : '' : `.${Rest}`}e${ExponentText<Power>}` : never
+			: never;
 
 /** The digits after the first one, which is always a 1. */
 type HexadecimalFloat<F> =
@@ -219,7 +224,7 @@ type HexadecimalFloat<F> =
 				: never
 		: never;
 
-type HexadecimalDigits<N, Shift> = TwoToThe<Shift> extends infer Times ? Multiply<N, Times> extends infer Shifted ? BaseDigits<Shifted, 'G'> : never : never;
+type HexadecimalDigits<N, Shift> = N extends '' ? never : TwoToThe<Shift> extends infer Times ? Multiply<N, Times> extends infer Shifted ? BaseDigits<Shifted, 'G'> : never : never;
 
 /** Text that Lua reads as the same value. */
 type Quoted<Value extends string> =
@@ -240,4 +245,5 @@ type Escaped<S, Result extends string = ''> =
 		: Result;
 
 type ControlEscape<Code, Rest> =
-	(Rest extends `${Decimal}${string}` ? PadStart<ToText<Code>, '3', '0'> : ToText<Code>) extends infer Digits extends string ? `\\${Digits}` : never;
+	Code extends '' ? never
+		: (Rest extends `${Decimal}${string}` ? PadStart<ToText<Code>, '3', '0'> : ToText<Code>) extends infer Digits extends string ? `\\${Digits}` : never;

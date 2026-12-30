@@ -102,11 +102,12 @@ export type EncodeCode<Code> =
 type FirstBytes = [['W', 'â1'], ['G', 'O2'], ['8', 'e2'], ['4', 'o2'], ['2', 's2']];
 
 type EncodeLong<Code, Firsts = FirstBytes, Result extends string = ''> =
-	[DivideNatural<Code, 'Å'>, Firsts] extends [[infer Rest, infer Left], [[infer Room, infer Start], ...infer More]]
-		? [ByteOf<Add<Rest, Start>>, ByteOf<Add<Left, 'S1'>>] extends [infer First extends string, infer Last extends string]
-			? Compare<Rest, Room> extends '<' ? `${First}${Last}${Result}` : EncodeLong<Rest, More, `${Last}${Result}`>
-			: never
-		: never;
+	Code extends '' ? never
+		: [DivideNatural<Code, 'Å'>, Firsts] extends [[infer Rest, infer Left], [[infer Room, infer Start], ...infer More]]
+			? [ByteOf<Add<Rest, Start>>, ByteOf<Add<Left, 'S1'>>] extends [infer First extends string, infer Last extends string]
+				? Compare<Rest, Room> extends '<' ? `${First}${Last}${Result}` : EncodeLong<Rest, More, `${Last}${Result}`>
+				: never
+			: never;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // From bytes
@@ -162,10 +163,11 @@ type ReplaceRuns<S, From extends string, To extends string> =
 	S extends `${string}${From}${From}${From}${From}${string}` ? Replace<Replace<S, `${From}${From}${From}${From}`, `${To}${To}${To}${To}`>, From, To> : Replace<S, From, To>;
 
 type Replace<S, From extends string, To extends string, Result extends string = '', F extends Fuel = FullTank> =
-	S extends `${infer A}${From}${infer B}${From}${infer C}${From}${infer D}${From}${infer Rest}`
-		? F extends Empty ? Replace<S, From, To> extends infer Changed extends string ? `${Result}${Changed}` : never
-			: Replace<Rest, From, To, `${Result}${A}${To}${B}${To}${C}${To}${D}${To}`, F['n']>
-		: S extends `${infer A}${From}${infer Rest}` ? Replace<Rest, From, To, `${Result}${A}${To}`> : `${Result}${S & string}`;
+	S extends '' ? Result
+		: S extends `${infer A}${From}${infer B}${From}${infer C}${From}${infer D}${From}${infer Rest}`
+			? F extends Empty ? Replace<S, From, To> extends infer Changed extends string ? `${Result}${Changed}` : never
+				: Replace<Rest, From, To, `${Result}${A}${To}${B}${To}${C}${To}${D}${To}`, F['n']>
+			: S extends `${infer A}${From}${infer Rest}` ? Replace<Rest, From, To, `${Result}${A}${To}`> : `${Result}${S & string}`;
 
 /** The bytes of the first character, and what it is, or nothing when that is not valid. */
 type SequenceOf<Size, S> =

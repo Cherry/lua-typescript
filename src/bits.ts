@@ -19,7 +19,8 @@ type Half = '8zÒvÉ3ÍXM9';
 
 /** The same bits as an integer that fits. */
 export type Wrap<N> =
-	Modulo<N, Size> extends infer Low ? Compare<Low, Half> extends '<' ? Low : Subtract<Low, Size> : never;
+	N extends '' ? never
+		: Modulo<N, Size> extends infer Low ? Compare<Low, Half> extends '<' ? Low : Subtract<Low, Size> : never;
 
 /** Digits in base 16, lowest first. */
 type ToHexadecimal<N, Digits extends unknown[] = []> =
@@ -37,10 +38,10 @@ type AndPositive<A, B> = FromHexadecimal<AndEach<ToHexadecimal<A>, ToHexadecimal
 
 export type ToUnsigned<N> = N extends `-${string}` ? Add<N, Size> : N;
 
-export type And<A, B> = Wrap<AndPositive<ToUnsigned<A>, ToUnsigned<B>>>;
-export type Or<A, B> = Subtract<Add<A, B>, And<A, B>>;
-export type Xor<A, B> = Subtract<Or<A, B>, And<A, B>>;
-export type Complement<A> = Subtract<'-1', A>;
+export type And<A, B> = A extends '' ? never : Wrap<AndPositive<ToUnsigned<A>, ToUnsigned<B>>>;
+export type Or<A, B> = A extends '' ? never : Subtract<Add<A, B>, And<A, B>>;
+export type Xor<A, B> = A extends '' ? never : Subtract<Or<A, B>, And<A, B>>;
+export type Complement<A> = A extends '' ? never : Subtract<'-1', A>;
 
 type PowerOfTwo<N, Power = '1'> = N extends '0' ? Power : PowerOfTwo<SubtractOne<N>, Multiply<Power, '2'>>;
 
