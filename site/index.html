@@ -28,6 +28,7 @@
 	<nav class="wrap bar" aria-label="Main">
 		<span class="brand">lua-typescript</span>
 		<div class="links">
+			<a href="#redis">Redis</a>
 			<a href="#chess">Chess</a>
 			<a href="#lua">Try Lua</a>
 			<a href="#meta">Full meta</a>
@@ -83,13 +84,41 @@
 		<div class="wrap">
 			<h2>Every cartridge is a Lua program</h2>
 			<div class="cartridges">
+				<a href="#redis" class="red"><span><strong>Redis</strong> Types for real scripts</span></a>
 				<a href="#snake" class="grass"><span><strong>Snake</strong> Every key is a new type</span></a>
 				<a href="#chess" class="blue"><span><strong>Chess</strong> All of the rules</span></a>
 				<a href="#sql" class="orange"><span><strong>Rows</strong> SQL that knows its types</span></a>
-				<a href="#lua" class="red" data-program="maze"><span><strong>Maze</strong> Three dimensions, no pixels</span></a>
+				<a href="#lua" class="ink" data-program="maze"><span><strong>Maze</strong> Three dimensions, no pixels</span></a>
 				<a href="#lua" class="cream" data-program="life"><span><strong>Life</strong> A glider in the compiler</span></a>
 				<a href="#lua" class="white"><span><strong>Blank</strong> Write your own Lua</span></a>
 			</div>
+		</div>
+	</section>
+
+	<section id="redis" class="red">
+		<div class="wrap">
+			<h2>The cartridge with a day job</h2>
+			<p>Redis runs Lua, but its clients cannot say what a script gives back. This follows the types through every command, branch and loop of your script, so <code>redis.eval</code> knows the type of the reply.</p>
+			<div class="chips" id="scripts">
+				<button type="button" data-script="jobs">Job queue</button>
+				<button type="button" data-script="limit">Rate limit</button>
+				<button type="button" data-script="stock">Reserve stock</button>
+				<button type="button" data-script="lock">Release a lock</button>
+				<button type="button" data-script="names">Look up names</button>
+			</div>
+			<div class="workbench">
+				<label class="label"><span>script.lua</span>
+					<textarea id="script" spellcheck="false" autocapitalize="off" rows="11"></textarea>
+				</label>
+				<div class="bezel">
+					<div class="screen terminal">
+						<p>await redis.eval(script)</p>
+						<pre id="reply" tabindex="0" aria-label="The type of the reply" aria-live="polite">[string, number, string | null] | null</pre>
+						<p class="stats" id="redis-stats"></p>
+					</div>
+				</div>
+			</div>
+			<p>It works with ioredis and node-redis, and with scripts in <code>.lua</code> files. <a href="https://github.com/Cherry/lua-typescript#redis-scripts">Use it in your project</a></p>
 		</div>
 	</section>
 
@@ -225,7 +254,7 @@ false	even errors work</pre>
 
 <footer>
 	<div class="wrap bar">
-		<p><strong>Health and safety:</strong> please do not use this in <span class="squiggle">production</span>. A for-fun project, written mostly by AI coding agents with a human directing and checking the work. The <a href="https://www.lua.org">Lua</a> logo is by Alexandre Nakonechnyj.</p>
+		<p><strong>Health and safety:</strong> please do not use this in <span class="squiggle">production</span>, apart from the types for Redis. A for-fun project, written mostly by AI coding agents with a human directing and checking the work. The <a href="https://www.lua.org">Lua</a> logo is by Alexandre Nakonechnyj.</p>
 		<div class="links">
 			<a href="https://github.com/Cherry/lua-typescript">GitHub</a>
 			<a href="https://www.npmjs.com/package/lua-typescript">npm</a>

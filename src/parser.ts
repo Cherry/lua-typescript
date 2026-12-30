@@ -1653,3 +1653,16 @@ export type Parse<Tokens, Scope extends string = Glue<'||', LibraryUses<Tokens>>
 						: Linked<St[2] | [St[3], Code, 'return'], St[0], Scope, Tokens, never>
 				: never
 		: never;
+
+/**
+ * The blocks as they are before `Link`, as `[label, code, next label]`, for something that looks at a program without
+ * running it. Gives a syntax error like `Parse` does.
+ */
+export type ParseBlocks<Tokens> =
+	Statements<Tokens, [], Glue<'‹...›¦||', LibraryUses<Tokens>>, ['function', ''], ['', '1', never, '0']> extends infer Result
+		? Result extends [unknown, infer Code, infer St extends State]
+			? (Tokens extends `${string}${'goto' | '::'}¦${string}` ? ResolveJumps<St[2] | [St[3], Code, 'return']> : St[2] | [St[3], Code, 'return']) extends infer Blocks
+				? [Extract<Blocks, AnyError>] extends [never] ? Blocks : FirstJumpError<Tokens, Extract<Blocks, AnyError>>
+				: never
+			: Result
+		: never;

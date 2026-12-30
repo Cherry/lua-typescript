@@ -24,7 +24,91 @@ type Greeting = Lua<`
 
 It has all of the syntax of Lua 5.5 and nearly all of its standard library: closures, metatables, coroutines, `goto`, `<close>`, floating-point numbers, string patterns, `string.format`, `load`, `require`, and the error messages of real Lua with their line numbers and variable names. Its output is tested against the official Lua 5.5, on `tsc` 6, `tsc` 7, `tsrs` and [`tsc-lua`](#full-meta).
 
-Please do not use this in production.
+Please do not use this in production, apart from the [types for Redis scripts](#redis-scripts). Those are useful.
+
+## Redis scripts
+
+Redis runs Lua, but its clients cannot say what a script gives back. This works it out from the source. With [ioredis](https://github.com/redis/ioredis), one import is enough:
+
+```ts
+import type {} from 'lua-typescript/ioredis';
+
+const job = await redis.eval(`
+	local id = redis.call('LMOVE', KEYS[1], KEYS[2], 'LEFT', 'RIGHT')
+	if not id then
+		return nil
+	end
+	local job = 'job:' .. id
+	local attempts = redis.call('HINCRBY', job, 'attempts', 1)
+	return { id, attempts, redis.call('HGET', job, 'data') }
+`, 2, 'jobs:waiting', 'jobs:active');
+// [string, number, string | null] | null
+
+const [id] = job;
+//    ~~~~ a type error, since the queue can be empty
+```
+
+Literals stay literal, so you can tell the results apart:
+
+```ts
+const [outcome, left] = await redis.eval(`
+	local stock = tonumber(redis.call('GET', KEYS[1]) or 0)
+	local wanted = tonumber(ARGV[1])
+	if stock < wanted then
+		return { 'sold out', stock }
+	end
+	return { 'reserved', redis.call('DECRBY', KEYS[1], wanted) }
+`, 1, 'stock:lamp', 2);
+// ['reserved', number] | ['sold out', number]
+```
+
+For everything else there is `ScriptReply`, which only needs the source:
+
+```ts
+import type { ScriptReply } from 'lua-typescript/redis';
+
+type Reply = ScriptReply<`return redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2])`>;
+// 'OK' | null
+```
+
+[The example](examples/redis.ts) also has a rate limiter, and uses `ScriptReply` for your own commands in ioredis and for `defineScript` in node-redis. You can [try a script on the website](https://lua-typescript.jross.dev/#redis).
+
+The script does not run for this, since what is in Redis is not known. Instead, the types of its variables are followed through every branch and loop until they stop changing. It knows what the commands reply, and what Redis does to a value on the way out: `true` becomes `1`, `3.7` becomes `3`, and a table ends at its first `nil`.
+
+- What it cannot follow is `unknown`, and never a guess. That is the case for `cjson.decode`, recursive functions, metatables, `redis.setresp`, and commands with a name that is not in the script.
+- The source has to be a literal type. A template with `${}` in it needs `as const`, and a script in a file needs [the content mapper](#lua-files).
+- `KEYS` and `ARGV` are taken to have every element that the script reads.
+- A script that does not parse gives the error, such as `{ error: "line 2: unexpected symbol near <eof>" }`.
+- Most scripts take less than a second to check. One with several hundred lines can go over the limit of the compiler, which is an error and not a wrong type.
+
+## Lua files
+
+TypeScript 7.1 has [content mappers](https://www.typescriptlang.org/docs/handbook/content-mappers/introduction.html), and this package is one for `.lua` files. Their source becomes a literal type, so your scripts can stay in files of their own:
+
+```jsonc
+// tsconfig.json
+{
+	"contentMappers": [{ "package": "lua-typescript" }]
+}
+```
+
+```ts
+import type {} from 'lua-typescript/ioredis';
+import claim from './claim.lua' with { type: 'text' };
+
+const job = await redis.eval(claim, 2, 'jobs:waiting', 'jobs:active');
+// [string, number, string | null] | null
+```
+
+It works for `Lua<typeof program>` and `Eval<typeof program>` too. A content mapper is a program that the compiler starts, so you have to allow it: with `tsc --runExternalCode`, and in the settings of your editor.
+
+This is only about types, and something else has to load the file. Bun and esbuild do that with `type: 'text'` as above, and so does Node with `--experimental-import-text`. You can also read it yourself, and only import the type:
+
+```ts
+import type claim from './claim.lua';
+
+const script = readFileSync(new URL('claim.lua', import.meta.url), 'utf8') as typeof claim;
+```
 
 ## Things to try
 
@@ -132,6 +216,7 @@ It takes about a second and a half. The tests run every program this way too.
 | `Start<Source, Arguments>` | a program that has not run yet |
 | `Resume<Program, Slices>` | the program after 900 more instructions for each element of `Slices`, or 9,000 without it |
 | `Output<Program>`, `Result<Program>` | what it has printed or returned |
+| `ScriptReply<Source>` | what a [Redis script](#redis-scripts) replies, from `lua-typescript/redis` |
 
 `Arguments` is a tuple, and the program gets its elements as `...`.
 
