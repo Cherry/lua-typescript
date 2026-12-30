@@ -42,6 +42,15 @@ function latest(show) {
 
 const describe = ({ milliseconds, instantiations }) => `Checked in ${(milliseconds / 1000).toFixed(2)} s, ${instantiations.toLocaleString('en')} type instantiations.`;
 
+/** Waits until the typing stops. */
+function whenIdle(run) {
+	let timer;
+	return () => {
+		clearTimeout(timer);
+		timer = setTimeout(run, 300);
+	};
+}
+
 function fill(board, cells) {
 	board.replaceChildren(...cells.map(({ text, className = '' }) => {
 		const cell = document.createElement('span');
@@ -151,6 +160,65 @@ for (const button of document.querySelectorAll('[data-program]')) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Redis
+
+const SCRIPTS = {
+	jobs: `local id = redis.call('LMOVE', KEYS[1], KEYS[2], 'LEFT', 'RIGHT')
+if not id then
+	return nil
+end
+local job = 'job:' .. id
+local attempts = redis.call('HINCRBY', job, 'attempts', 1)
+return { id, attempts, redis.call('HGET', job, 'data') }`,
+	limit: `local used = redis.call('INCR', KEYS[1])
+if used == 1 then
+	redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+local limit = tonumber(ARGV[1])
+if used > limit then
+	return { 0, redis.call('TTL', KEYS[1]) }
+end
+return { 1, limit - used }`,
+	stock: `local stock = tonumber(redis.call('GET', KEYS[1]) or 0)
+local wanted = tonumber(ARGV[1])
+if stock < wanted then
+	return { 'sold out', stock }
+end
+return { 'reserved', redis.call('DECRBY', KEYS[1], wanted) }`,
+	lock: `if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return false`,
+	names: `local names = {}
+for i, id in ipairs(ARGV) do
+	names[i] = redis.call('HGET', 'user:' .. id, 'name')
+end
+return names`,
+};
+
+const checkScript = latest((result) => {
+	// it is in an object because `never` can be assigned to everything, so it would not give an error to read it from
+	const reply = /^\{ reply: (?<type>.*); \}$/s.exec(result.lines[0])?.groups.type ?? result.lines[0];
+	get('reply').textContent = reply === 'never' ? 'never, since it always fails' : reply;
+	get('reply').classList.toggle('error', /^(?:never$|error|\{ error: )/.test(reply));
+	get('redis-stats').textContent = describe(result);
+});
+
+function runScript() {
+	get('redis-stats').textContent = 'Checking...';
+	checkScript(`import type { ScriptReply } from './src/redis.ts';\ntype Named = ScriptReply<${JSON.stringify(get('script').value)}>;\nexport type Result = [Named] extends [infer Reply] ? { reply: Reply } : never;`);
+}
+
+get('script').value = SCRIPTS.jobs;
+get('script').addEventListener('input', whenIdle(runScript));
+for (const button of get('scripts').querySelectorAll('button')) {
+	button.addEventListener('click', () => {
+		get('script').value = SCRIPTS[button.dataset.script];
+		runScript();
+	});
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Chess
 
 const OPERA = 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#';
@@ -201,11 +269,7 @@ function runQuery() {
 	checkQuery(`import type { Blog, Rows } from './examples/sql.ts';\nexport type Result = Rows<Blog, ${JSON.stringify(get('query').value)}>;`);
 }
 
-let timer;
-get('query').addEventListener('input', () => {
-	clearTimeout(timer);
-	timer = setTimeout(runQuery, 300);
-});
+get('query').addEventListener('input', whenIdle(runQuery));
 for (const button of get('queries').querySelectorAll('button')) {
 	button.addEventListener('click', () => {
 		get('query').value = button.dataset.query;

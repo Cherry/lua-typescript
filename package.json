@@ -23,11 +23,30 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./ioredis": {
+			"types": "./dist/ioredis.d.ts",
+			"default": "./dist/ioredis.js"
+		},
+		"./redis": {
+			"types": "./dist/redis.d.ts",
+			"default": "./dist/redis.js"
 		}
 	},
 	"files": [
 		"dist"
 	],
+	"typescript": {
+		"contentMapper": {
+			"exec": [
+				"node",
+				"dist/content-mapper.js"
+			],
+			"extensions": [
+				".lua"
+			]
+		}
+	},
 	"scripts": {
 		"bench": "node scripts/bench.ts",
 		"build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json",
@@ -46,8 +65,17 @@
 	"publishConfig": {
 		"access": "public"
 	},
+	"peerDependencies": {
+		"ioredis": ">=5"
+	},
+	"peerDependenciesMeta": {
+		"ioredis": {
+			"optional": true
+		}
+	},
 	"devDependencies": {
 		"@nodecraft/eslint-config": "56.0.0",
+		"@redis/client": "6.4.0",
 		"@semantic-release/commit-analyzer": "14.0.0",
 		"@semantic-release/release-notes-generator": "15.0.1",
 		"@stylistic/eslint-plugin": "6.1.0",
@@ -60,6 +88,7 @@
 		"eslint-plugin-regexp": "3.3.3",
 		"eslint-plugin-unicorn": "80.0.0",
 		"globals": "17.15.0",
+		"ioredis": "6.2.0",
 		"semantic-release": "26.0.3",
 		"tsc-lua": "0.3.1",
 		"tsrs": "7.1.0",

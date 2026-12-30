@@ -6,9 +6,10 @@ import { tsc } from '/generated/tsrs/browser.js';
 const LIBRARY = `
 interface Array<T> { length: number; [index: number]: T }
 interface ReadonlyArray<T> { readonly length: number; readonly [index: number]: T }
-interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {}
+interface Boolean {} interface CallableFunction {} interface Error { message: string } interface Function {} interface IArguments {}
 interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}
 type Exclude<T, U> = T extends U ? never : T;
+type Extract<T, U> = T extends U ? T : never;
 type Record<Keys extends keyof any, T> = { [Key in Keys]: T };
 type Uppercase<S extends string> = intrinsic;
 type Lowercase<S extends string> = intrinsic;
