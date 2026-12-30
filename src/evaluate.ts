@@ -32,12 +32,21 @@ import type {
 } from './floats.ts';
 import type { UnusualKey } from './heap.ts';
 import type {
+	Add,
 	AddLong,
 	Compare,
+	Divide,
+	DivideByHundred,
+	DivideByThousand,
 	DivideLong,
+	Double,
+	Modulo as IntModulo,
 	ModuloLong,
+	Multiply,
 	MultiplyLong,
 	Negate,
+	SquareLong,
+	Subtract,
 	SubtractLong,
 	ToText,
 } from './integers.ts';
@@ -54,7 +63,6 @@ import type { Glue, Length, TextCompare } from './strings.ts';
 import type {
 	Difference,
 	Division,
-	Order,
 	PreviousDigit,
 	Product,
 	Sum,
@@ -88,18 +96,19 @@ interface LibraryAddresses {
 
 /** What `tostring` gives without metamethods. */
 export type Text<Value> =
-	ToDecimal[Value & string] extends infer Decimal extends string
-		? string extends Decimal
-			? Value extends `"${infer Content}` ? Content
-				: TypeOf<Value> extends 'number' ? NumberToText<Value>
-				: Value extends `{${infer Id}` ? Glue<'table: 0x', Id extends keyof LibraryAddresses ? LibraryAddresses[Id] : ToText<Id>>
-				: Value extends `(${infer Id}` ? Glue<'function: 0x', ToText<Id>>
-				: Value extends `:${infer Name}` ? `function: builtin: ${Name}`
-				: Value extends `@${infer Id}` ? Glue<'thread: 0x', ToText<Id>>
-				: Value extends `$${infer Id}` ? `file (0x${Id})`
-				: Value & string
-			: Decimal
-		: never;
+	Value extends 'nil' ? 'nil'
+		: ToDecimal[Value & string] extends infer Decimal extends string
+			? string extends Decimal
+				? Value extends `"${infer Content}` ? Content
+					: TypeOf<Value> extends 'number' ? NumberToText<Value>
+					: Value extends `{${infer Id}` ? Glue<'table: 0x', Id extends keyof LibraryAddresses ? LibraryAddresses[Id] : ToText<Id>>
+					: Value extends `(${infer Id}` ? Glue<'function: 0x', ToText<Id>>
+					: Value extends `:${infer Name}` ? `function: builtin: ${Name}`
+					: Value extends `@${infer Id}` ? Glue<'thread: 0x', ToText<Id>>
+					: Value extends `$${infer Id}` ? `file (0x${Id})`
+					: Value & string
+				: Decimal
+			: never;
 
 export type NumberToText<Value> = Value extends `.${string}` ? FloatToText<Value> : ToText<Value>;
 
@@ -113,16 +122,6 @@ type NotNumbers<A, B> =
 	A extends `!${string}` ? A
 		: B extends `!${string}` ? B
 		: Attempt<'perform arithmetic on', TypeOf<A> extends 'number' ? B : A>;
-
-/** For integers of more than one digit, and for everything that is not an integer. */
-type Arithmetic<Operator, A, B> =
-	A extends NotAnInteger ? ArithmeticOnOthers<Operator, A, B>
-		: B extends NotAnInteger ? ArithmeticOnOthers<Operator, A, B>
-		: Operator extends '+' ? AddLong<A, B>
-		: Operator extends '-' ? SubtractLong<A, B>
-		: Operator extends '*' ? MultiplyLong<A, B>
-		: Operator extends '%' ? ModuloLong<A, B>
-		: DivideLong<A, B>;
 
 type ArithmeticOnOthers<Operator, A, B> =
 	[TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? FloatArithmetic<Operator, ToFloat<A>, ToFloat<B>>
@@ -139,12 +138,14 @@ type NotNumericText<Operator, A, B> =
 type ArithmeticOnText<Operator, A, NumberA, B, NumberB> =
 	NumberA extends 'nil' ? NotNumericText<Operator, A, B>
 		: NumberB extends 'nil' ? NotNumericText<Operator, A, B>
-		: Operator extends '/' | '^' ? FloatOperation<Operator, NumberA, NumberB>
-		: Operator extends '+' ? Plus<NumberA, NumberB>
-		: Operator extends '-' ? Minus<NumberA, NumberB>
-		: Operator extends '*' ? Times<NumberA, NumberB>
-		: Operator extends '%' ? Modulo<NumberA, NumberB>
-		: Over<NumberA, NumberB>;
+		: Operator extends '^' ? Power<NumberA, NumberB>
+		: Operator extends '/' ? DivideFloats<ToFloat<NumberA>, ToFloat<NumberB>>
+		: [NumberA, NumberB] extends [`.${string}`, unknown] | [unknown, `.${string}`] ? FloatArithmetic<Operator, ToFloat<NumberA>, ToFloat<NumberB>>
+		: Operator extends '+' ? Add<NumberA, NumberB>
+		: Operator extends '-' ? Subtract<NumberA, NumberB>
+		: Operator extends '*' ? Multiply<NumberA, NumberB>
+		: Operator extends '%' ? IntModulo<NumberA, NumberB>
+		: Divide<NumberA, NumberB>;
 
 /** The operators that give a float for integers too. */
 type FloatOperation<Operator, A, B> =
@@ -155,17 +156,36 @@ type FloatOperation<Operator, A, B> =
 /** Any two numbers. */
 export type AddNumbers<A, B> = Plus<A, B>;
 
-type Plus<A, B> = Sum[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'+', A, B> : Total : never;
-type Minus<A, B> = Difference[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'-', A, B> : Total : never;
-type Times<A, B> = Product[A & string][B & string] extends infer Total ? string extends Total ? Arithmetic<'*', A, B> : Total : never;
+type Plus<A, B> =
+	Sum[A & string][B & string] extends infer Total
+		? string extends Total ? A extends NotAnInteger ? ArithmeticOnOthers<'+', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'+', A, B> : AddLong<A, B> : Total
+		: never;
+type Minus<A, B> =
+	Difference[A & string][B & string] extends infer Total
+		? string extends Total ? A extends NotAnInteger ? ArithmeticOnOthers<'-', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'-', A, B> : SubtractLong<A, B> : Total
+		: never;
+type Times<A, B> =
+	A extends '2'
+		? B extends NotAnInteger ? ArithmeticOnOthers<'*', '2', B> : Double<B>
+		: Product[A & string][B & string] extends infer Total
+			? string extends Total ? A extends NotAnInteger ? ArithmeticOnOthers<'*', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'*', A, B> : MultiplyLong<A, B> : Total
+			: never;
+type Square<A> =
+	Product[A & string][A & string] extends infer Total
+		? string extends Total ? A extends NotAnInteger ? ArithmeticOnOthers<'*', A, A> : SquareLong<A> : Total
+		: never;
 
 type Over<A, B> =
-	Division[A & string][B & string] extends infer Both
-		? string extends Both ? Arithmetic<'//', A, B> : Both extends `${infer Quotient}${string}` ? Quotient : never
-		: never;
+	B extends '0A'
+		? A extends NotAnInteger ? ArithmeticOnOthers<'//', A, '0A'> : DivideByThousand<A>
+		: B extends '01'
+			? A extends NotAnInteger ? ArithmeticOnOthers<'//', A, '01'> : DivideByHundred<A>
+			: Division[A & string][B & string] extends infer Both
+				? string extends Both ? A extends NotAnInteger ? ArithmeticOnOthers<'//', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'//', A, B> : DivideLong<A, B> : Both extends `${infer Quotient}${string}` ? Quotient : never
+				: never;
 type Modulo<A, B> =
 	Division[A & string][B & string] extends infer Both
-		? string extends Both ? Arithmetic<'%', A, B> : Both extends `${string}${infer Left}` ? Left : never
+		? string extends Both ? A extends NotAnInteger ? ArithmeticOnOthers<'%', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'%', A, B> : ModuloLong<A, B> : Both extends `${string}${infer Left}` ? Left : never
 		: never;
 
 /** Errors, and what is not equal to itself. */
@@ -174,17 +194,26 @@ type NeverEqual = `${'!' | '.nan' | '.-nan'}${string}` | never;
 /** Errors, and what can be equal to something else. */
 type SometimesEqual = `${'!' | '{' | '.'}${string}` | never;
 
-export type Equal<A, B, Heap> =
+/** Heap-free equality for non-table values so the compiler caches comparisons across heap changes. */
+type EqualFast<A, B> =
 	A extends B ? A extends NeverEqual ? A extends `!${string}` ? A : 'false' : 'true'
-		: A extends SometimesEqual ? EqualOthers<A, B, Heap>
-		: B extends SometimesEqual ? EqualOthers<A, B, Heap> : 'false';
+		: A extends SometimesEqual
+			? A extends `!${string}` ? A
+				: B extends `!${string}` ? B
+				: A extends `{${string}` ? B extends `{${string}` ? 'tables' : 'false'
+				: A extends `.${string}` ? EqualFloats<A, B>
+				: B extends `.${string}` ? EqualFloats<A, B> : 'false'
+			: B extends SometimesEqual
+				? B extends `!${string}` ? B
+					: B extends `.${string}` ? EqualFloats<A, B> : 'false'
+				: 'false';
 
-type EqualOthers<A, B, Heap> =
-	A extends `!${string}` ? A
-		: B extends `!${string}` ? B
-		: A extends `{${string}` ? B extends `{${string}` ? Heap extends `${string}."__eq⟩${string}` ? EqualTables<A, B, Heap> : 'false' : 'false'
-		: A extends `.${string}` ? EqualFloats<A, B>
-		: B extends `.${string}` ? EqualFloats<A, B> : 'false';
+export type Equal<A, B, Heap> =
+	EqualFast<A, B> extends infer Result
+		? Result extends 'tables'
+			? Heap extends `${string}."__eq⟩${string}` ? EqualTables<A & string, B & string, Heap> : 'false'
+			: Result
+		: never;
 
 type EqualFloats<A, B> = [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B> extends '=' ? 'true' : 'false' : 'false';
 
@@ -205,16 +234,24 @@ type OrderOfOthers<A, B> =
 			? `!attempt to compare two ${TypeOf<A>} values`
 			: `!attempt to compare ${TypeOf<A>} with ${TypeOf<B>}`;
 
-type LessLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' ? 'true' : Found extends '=' | '>' | 'unordered' ? 'false' : Found : never;
-type LessOrEqualLong<A, B> = OrderOf<A, B> extends infer Found ? Found extends '<' | '=' ? 'true' : Found extends '>' | 'unordered' ? 'false' : Found : never;
+type LessLong<A, B> =
+	A extends NotAnInteger ? OrderOfOthers<A, B> extends infer Found ? Found extends '<' ? 'true' : Found extends '=' | '>' | 'unordered' ? 'false' : Found : never
+		: B extends NotAnInteger ? OrderOfOthers<A, B> extends infer Found ? Found extends '<' ? 'true' : Found extends '=' | '>' | 'unordered' ? 'false' : Found : never
+		: Compare<A, B> extends '<' ? 'true' : 'false';
+type LessOrEqualLong<A, B> =
+	A extends NotAnInteger ? OrderOfOthers<A, B> extends infer Found ? Found extends '<' | '=' ? 'true' : Found extends '>' | 'unordered' ? 'false' : Found : never
+		: B extends NotAnInteger ? OrderOfOthers<A, B> extends infer Found ? Found extends '<' | '=' ? 'true' : Found extends '>' | 'unordered' ? 'false' : Found : never
+		: Compare<A, B> extends '>' ? 'false' : 'true';
 
-/** The table of differences only has the ones where A is not lower. */
+/** Signed single-digit differences give the order in one lookup. */
 export type Less<A, B> =
-	Order extends `${string}<${A & string}>${string}<${B & string}>${string}` ? 'true'
-		: string extends Difference[A & string][B & string] ? LessLong<A, B> : 'false';
+	Difference[A & string][B & string] extends infer Total
+		? string extends Total ? LessLong<A, B> : Total extends `-${string}` ? 'true' : 'false'
+		: never;
 type LessOrEqual<A, B> =
-	Order extends `${string}<${B & string}>${string}<${A & string}>${string}` ? 'false'
-		: string extends Difference[B & string][A & string] ? LessOrEqualLong<A, B> : 'true';
+	Difference[B & string][A & string] extends infer Total
+		? string extends Total ? LessOrEqualLong<A, B> : Total extends `-${string}` ? 'false' : 'true'
+		: never;
 
 type Concatenate<A, B> =
 	Joinable<A> extends infer TextA extends string
@@ -232,10 +269,10 @@ type Joinable<Value> =
 /** `Table[Key]`, going on to the metatable's `__index` when there is nothing there. */
 export type Index<Table extends string, Key extends string, Heap> =
 	Heap extends `${string}⟨${Table}.${Key}⟩${infer Value}⟨${string}` ? Value
-		: Table extends `{${string}`
+		: Table extends `{${infer Id}`
 			? Key extends UnusualKey ? Key extends `!${string}` ? Key : ToKey<Key> extends infer Same extends string ? Same extends Key ? MissingField<Table, Key, Heap> : Index<Table, Same, Heap> : never
 				// asking for the metatable itself costs more, and most tables do not have one
-				: Heap extends `${string}⟨${Table}^⟩${string}` ? MissingField<Table, Key, Heap> : 'nil'
+				: Heap extends `${string}⟨{${Id}^⟩${string}` ? MissingField<Table, Key, Heap> : 'nil'
 			: Table extends `"${string}`
 				? Heap extends `${string}⟨{string#⟩${string}`
 					? Heap extends `${string}⟨{text."__index⟩${infer Fallback}⟨${string}`
@@ -284,63 +321,68 @@ type NegateValue<Value> =
 type MissingGlobal<E, Heap> =
 	Heap extends `${string}⟨{0^⟩${string}` ? E extends `⟨{0.${infer Key}⟩` ? Index<'{0', Key, Heap> : 'nil' : 'nil';
 
+/** Builtins that can be evaluated in expressions and need the heap. */
+export type HeapPure = 'tostring' | 'string.format' | 'table.concat' | 'rawget' | 'rawlen' | 'getmetatable';
+
 /**
  * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨{0."name⟩`, or
  * else a tuple of an operator and two operands. Matching the three numbered properties saves instantiating a
- * tuple for each node. The arithmetic calls go through infer so the checker caches them by operand values.
+ * tuple for each node. Calls go through infer so the checker caches them by operand values.
  */
 export type Evaluate<E, Variables, Heap> =
-	E extends `‹${string}`
-		? Variables extends `${string}${E}${infer Value}¦${string}`
-			? Value extends `&${string}` ? ReadHeap<Heap, Value> : Value
-			: 'nil'
-		: E extends string
-			? E extends `⟨${string}`
+	E extends string
+		? E extends `‹${infer Name}`
+			? Variables extends `${string}‹${Name}${infer Value}¦${string}` ? Value : 'nil'
+			: E extends `⟨${string}`
 				? Heap extends `${string}${E}${infer Value}⟨${string}` ? Value : MissingGlobal<E, Heap>
 				: E
-			: E extends { 0: infer Operator; 1: infer A; 2: infer B; } ? Operator extends '+' | '-' | '*' | '//' | '%'
+		: E extends { 0: infer Operator; 1: infer A; 2: infer B; } ? Operator extends '+' | '-' | '*' | '//' | '%' | 'sq' | '.' | 'box'
+			? Operator extends '+' | '-' | '*'
 				? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
 					: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-					: Operator extends '*' ? Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-					: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-					: Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
 				: Operator extends '.' ? Index<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-				: Operator extends 'and' | 'or' | 'not' | 'memo'
-					? Operator extends 'memo' ? Evaluate<A, Project<B, Variables>, ''> extends infer Value ? Value : never // not a tail call, because the compiler does not remember what those give
-						: Evaluate<A, Variables, Heap> extends infer Left
-							? Operator extends 'and' ? Left extends Falsy | `!${string}` ? Left : Evaluate<B, Variables, Heap>
-								: Operator extends 'or' ? Left extends Falsy ? Evaluate<B, Variables, Heap> : Left
-								: Not<Left>
-							: never
-					: Operator extends '==' | '~=' | '<' | '<='
-						? Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-							: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-							: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-							: Not<Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>>
-						: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-						: Operator extends 'pure' ? Pure<A, EvaluateList<B, Variables, Heap>, Heap>
-						: Operator extends '#' ? LengthOf<Evaluate<A, Variables, Heap>, Heap>
-						: Operator extends 'item' ? Item<Read<Variables, A & string>, B>
-						: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>>
-						: Operator extends 'only' ? Evaluate<A, Variables, Heap>
-						: Operator extends '/' | '^' ? FloatOperation<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-						: Bitwise<Operator, Evaluate<A, Variables, Heap>, Operator extends 'complement' ? '0' : Evaluate<B, Variables, Heap>>
-			: never;
+				: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+				: Operator extends 'sq' ? Square<Evaluate<A, Variables, Heap>> extends infer Result ? Result : never
+				: Operator extends 'box' ? ReadHeap<Heap, Read<Variables, A & string>>
+				: Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+			: Operator extends 'and' | 'or' | 'not' | 'memo'
+				? Operator extends 'memo' ? Evaluate<A, Project<B, Variables>, ''> extends infer Value ? Value : never // not a tail call, because the compiler does not remember what those give
+					: Evaluate<A, Variables, Heap> extends infer Left
+						? Operator extends 'and' ? Left extends Falsy | `!${string}` ? Left : Evaluate<B, Variables, Heap>
+							: Operator extends 'or' ? Left extends Falsy ? Evaluate<B, Variables, Heap> : Left
+							: Not<Left>
+						: never
+				: Operator extends '==' | '~=' | '<' | '<='
+					? Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
+						: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+						: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+						: Not<Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>>
+					: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends 'pure' ? Pure<A, EvaluateList<B, Variables, Heap>, A extends HeapPure ? Heap : ''> extends infer Result ? Result : never
+					: Operator extends '#' ? LengthOf<Evaluate<A, Variables, Heap>, Heap>
+					: Operator extends 'item' ? Item<Read<Variables, A & string>, B>
+					: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends 'only' ? Evaluate<A, Variables, Heap>
+					: Operator extends '/' | '^' ? FloatOperation<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: Operator extends '&' | '|' | '~' | '<<' | '>>' | 'complement' ? Bitwise<Operator, Evaluate<A, Variables, Heap>, Operator extends 'complement' ? '0' : Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+					: never
+		: never;
 
 /** Only the variables with these names. */
-type Project<Names, Variables> =
+export type Project<Names, Variables> =
 	Names extends { 0: infer A extends string; 1: infer B extends string; length: 2; }
 		? Variables extends `${string}${A}${infer ValueA}¦${string}`
 			? Variables extends `${string}${B}${infer ValueB}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦` : never
 			: never
-		: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; length: 3; }
-			? Variables extends `${string}${A}${infer ValueA}¦${string}`
-				? Variables extends `${string}${B}${infer ValueB}¦${string}`
-					? Variables extends `${string}${C}${infer ValueC}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦${C}${ValueC}¦` : never
+		: Names extends { 0: infer A extends string; length: 1; }
+			? Variables extends `${string}${A}${infer ValueA}¦${string}` ? `${A}${ValueA}¦` : never
+			: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; length: 3; }
+				? Variables extends `${string}${A}${infer ValueA}¦${string}`
+					? Variables extends `${string}${B}${infer ValueB}¦${string}`
+						? Variables extends `${string}${C}${infer ValueC}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦${C}${ValueC}¦` : never
+						: never
 					: never
-				: never
-			: Names extends { 0: infer A extends string; length: 1; }
-				? Variables extends `${string}${A}${infer ValueA}¦${string}` ? `${A}${ValueA}¦` : never
 				: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; 3: infer D extends string; length: 4; }
 					? Variables extends `${string}${A}${infer ValueA}¦${string}`
 						? Variables extends `${string}${B}${infer ValueB}¦${string}`

@@ -10,6 +10,7 @@ export interface Events {
 	'+': '__add';
 	'-': '__sub';
 	'*': '__mul';
+	'sq': '__mul';
 	'/': '__div';
 	'^': '__pow';
 	'//': '__idiv';
