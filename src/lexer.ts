@@ -44,9 +44,13 @@ type Delimiter = '"' | '\'' | '--' | '[[' | '[=';
 type Name<Text extends string> = Text extends Keyword ? `${Text}¦` : `‹${Text}›¦`;
 
 type ScanWord<S, Text extends string, Tokens extends string> =
-	S extends `${infer Char}${infer Rest}`
-		? Char extends WordChar ? ScanWord<Rest, `${Text}${Char}`, Tokens> : Scan<S, `${Tokens}${Name<Text>}`>
-		: `${Tokens}${Name<Text>}`;
+	S extends `${infer Char}${infer Second}${infer Rest}`
+		? Char extends WordChar
+			? Second extends WordChar ? ScanWord<Rest, `${Text}${Char}${Second}`, Tokens> : Scan<`${Second}${Rest}`, `${Tokens}${Name<`${Text}${Char}`>}`>
+			: Scan<S, `${Tokens}${Name<Text>}`>
+		: S extends '' ? `${Tokens}${Name<Text>}`
+		: S extends WordChar ? `${Tokens}${Name<`${Text}${S}`>}`
+		: Scan<S, `${Tokens}${Name<Text>}`>;
 
 type ScanNumber<S, Text extends string, Tokens extends string> =
 	S extends `${infer Char}${infer Rest}`

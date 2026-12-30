@@ -34,7 +34,17 @@ import type {
 	QuickName,
 } from './library.ts';
 import type { HintOf } from './names.ts';
-import type { Fold, Optimize } from './optimize.ts';
+import type {
+	Boxes as AllBoxes,
+	Fold,
+	HasConstant,
+	Optimize,
+	OptimizeParts,
+	Unbox,
+	UnboxList,
+	UnboxPairs,
+	Uses,
+} from './optimize.ts';
 import type { Glue, Length } from './strings.ts';
 import type { SyntaxError } from './syntax.ts';
 
@@ -59,11 +69,18 @@ type AnyError = SyntaxError<string, unknown, unknown>;
 /** Everything that is not known until the program runs. */
 type Dynamic = `‹${string}` | `⟨${string}` | unknown[];
 
+/** Everything but integers and strings. */
+type NotRecorded = Dynamic | Exclude<NotAnInteger, `"${string}`>;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Names
 
-type Declare<Scope extends string, Name extends string> =
-	Scope extends `${string}|${infer Id}|${string}` ? Unused<Scope, `${Name}${Id extends '' ? '' : `.${Id}`}`> : never;
+type Declare<Scope extends string, Name extends string, Suffix extends string = ''> =
+	Scope extends `${string}|${infer Id}|${string}` ? Unused<Scope, `${Name}${Id extends '' ? '' : `.${Id}`}${Suffix}`> : never;
+
+/** Blocks next to each other can share a variable, so one that starts as a constant says so in its name to stay apart from the others. */
+type DeclareConstant<Scope extends string, Name extends string, Value> =
+	Declare<Scope, Name, Value extends `"${string}` ? '\'"' : `'${Value & string}`>;
 
 type Unused<Scope, Variable extends string> =
 	Scope extends `${string}=‹${Variable}›¦${string}` ? Unused<Scope, `${Variable}'`> : `‹${Variable}›`;
@@ -96,15 +113,11 @@ type IsReadOnly<Scope, Name extends string> =
 /** Integer literals that can safely be propagated into arithmetic, comparisons and loop bounds. */
 type IsIntConstant<Value> = Value extends string ? Value extends Dynamic | NotAnInteger ? false : true : false;
 
+/** Adds an integer or a string that a local starts as. Two strings can share a variable, which is then not a constant. */
 type RecordConstant<Names extends string, Variable extends string, Value> =
-	Names extends `${string}${'k' | 's' | 'f'}${Variable}${string}` ? AddName<Names, 'a', Variable>
-		: Value extends `"${string}` ? Value extends `${string}¦${string}` ? Names : `${Names}s${Variable}${Value}¦`
-		: IsIntConstant<Value> extends true ? `${Names}k${Variable}${Value & string}¦`
-		: Names;
-
-type RecordFn<Names extends string, Variable extends string> =
-	Names extends `${string}${'k' | 's' | 'f'}${Variable}${string}` ? AddName<Names, 'a', Variable>
-		: `${Names}f${Variable}`;
+	Value extends `"${string}`
+		? Names extends `${string}s${Variable}${string}` ? AddName<Names, 'a', Variable> : `${Names}s${Variable}${Value}¦`
+		: Names extends `${string}k${Variable}${string}` ? Names : `${Names}k${Variable}${Value & string}¦`;
 
 type ConstsOf<Names, All = Names, Result extends string = ''> =
 	Names extends `${string}k‹${infer Name}›${infer Value}¦${infer Rest}`
@@ -339,32 +352,27 @@ type KeepReference<Value, Scope, Code, St extends State, T> =
 type Arguments<T, Scope extends string, St extends State, First extends unknown[]> =
 	T extends `(¦${infer Rest}`
 		? Rest extends `)¦${infer After}` ? [First, After, [], St]
-			: List<Rest, Scope, St, First> extends infer Found
-				? Found extends [infer Values, `)¦${infer After}`, infer Code, infer St2] ? [Values, After, Code, St2] : UnclosedAfter<Found>
-				: never
+			: List<Rest, Scope, St, First> extends [infer Values, `)¦${infer After}`, infer Code, infer St2] ? [Values, After, Code, St2]
+			: UnclosedAfter<List<Rest, Scope, St, First>>
 		: T extends `"${infer Content}¦${infer Rest}` ? [[...First, `"${Content}`], Rest, [], St]
 		: T extends `{¦${infer Rest}`
-			? Constructor<Rest, Scope, St> extends infer Found
-				? Found extends [infer Values, infer After, infer Code, infer St2 extends State, infer Keyed]
-					? Counted<St2> extends infer St3 ? [[...First, `‹%${St2[1]}›`], After, ['table', `‹%${St2[1]}›`, Values, Keyed, T, Code], St3] : never
-					: Found
-				: never
+			? Constructor<Rest, Scope, St> extends [infer Values, infer After, infer Code, infer St2 extends State, infer Keyed]
+				? Counted<St2> extends infer St3 ? [[...First, `‹%${St2[1]}›`], After, ['table', `‹%${St2[1]}›`, Values, Keyed, T, Code], St3] : never
+				: Constructor<Rest, Scope, St>
 			: SyntaxError<'function arguments expected near ', T>;
 
 /** Gives a tuple of expressions, or `['...', expressions, variable]` when the last one can have any number of values. */
 type List<T, Scope extends string, St extends State, Values extends unknown[] = [], Code = []> =
-	T extends string ? Operand<T, Scope, [], [], St> extends infer Found
-		? Found extends [infer Value, infer After, infer Inner, infer St2 extends State]
-			? Inner extends []
-				? After extends `,¦${infer Rest}` ? List<Rest, Scope, St2, [...Values, Value], Code>
-					: Value extends ['item', '‹...›', '0'] ? [['...', Values, '‹...›'], After, Code, St2]
-					: [[...Values, Value], After, Code, St2]
-				: KeepAll<Values, Scope, Code, St2, T> extends [infer Kept extends unknown[], infer Code2, infer St3 extends State]
-					? After extends `,¦${infer Rest}` ? List<Rest, Scope, St3, [...Kept, Value], Append<Code2, Inner>>
-						: LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, After, Code3, St3] : never
-					: never
-			: Found
-		: never
+	T extends string ? Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
+		? Inner extends []
+			? After extends `,¦${infer Rest}` ? List<Rest, Scope, St2, [...Values, Value], Code>
+				: Value extends ['item', '‹...›', '0'] ? [['...', Values, '‹...›'], After, Code, St2]
+				: [[...Values, Value], After, Code, St2]
+			: KeepAll<Values, Scope, Code, St2, T> extends [infer Kept extends unknown[], infer Code2, infer St3 extends State]
+				? After extends `,¦${infer Rest}` ? List<Rest, Scope, St3, [...Kept, Value], Append<Code2, Inner>>
+					: LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, After, Code3, St3] : never
+				: never
+		: Operand<T, Scope, [], [], St>
 		: never;
 
 /** The end of a list. A call there gives all of its values. */
@@ -387,48 +395,46 @@ type Constructor<T, Scope extends string, St extends State, Values extends unkno
 	T extends `}¦${infer Rest}` ? [Values, Rest, Code, St, Keyed]
 		: AssignedName<T> extends [infer Name extends string, infer Rest] ? KeyedItem<`"${Name}`, Rest, Scope, St, Values, Keyed, Code>
 		: T extends `[¦${infer Rest}`
-			? Operand<Rest, Scope, [], [], St> extends infer Found
-				? Found extends [infer Key, `]¦=¦${infer After}`, infer Inner, infer St2 extends State]
-					? KeyedItem<Key, After, Scope, St2, Values, Keyed, Append<Code, Inner>>
-					: Found extends [unknown, `]¦${infer After}`, unknown, unknown] ? Expected<'\'=\'', After>
-					: ExpectedAfter<Found, '\']\''>
-				: never
-			: Operand<T, Scope, [], [], St> extends infer Found
-				? Found extends [infer Value, infer After, infer Inner, infer St2 extends State]
-					? (Inner extends [] ? [Values, Code, St2] : KeepAll<Values, Scope, Code, St2, T>) extends [infer Kept extends unknown[], infer Code2, infer St3 extends State]
-						? After extends `${'' | ',¦' | ';¦'}}¦${infer End}`
-							? LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, End, Code3, St3, Keyed] : never
-							: After extends `${',' | ';'}¦${infer Rest}`
-								? Constructor<Rest, Scope, St3, [...Kept, Value], Keyed, Append<Code2, Inner>>
-								: Unclosed<'}', After>
-						: never
-					: Found
-				: never;
+			? Operand<Rest, Scope, [], [], St> extends [infer Key, `]¦=¦${infer After}`, infer Inner, infer St2 extends State]
+				? KeyedItem<Key, After, Scope, St2, Values, Keyed, Append<Code, Inner>>
+				: Operand<Rest, Scope, [], [], St> extends [unknown, `]¦${infer After}`, unknown, unknown] ? Expected<'\'=\'', After>
+				: ExpectedAfter<Operand<Rest, Scope, [], [], St>, '\']\''>
+			: Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
+				? (Inner extends [] ? [Values, Code, St2] : KeepAll<Values, Scope, Code, St2, T>) extends [infer Kept extends unknown[], infer Code2, infer St3 extends State]
+					? After extends `${'' | ',¦' | ';¦'}}¦${infer End}`
+						? LastItem<Kept, Value, Code2, Inner> extends [infer All, infer Code3] ? [All, End, Code3, St3, Keyed] : never
+						: After extends `${',' | ';'}¦${infer Rest}`
+							? Constructor<Rest, Scope, St3, [...Kept, Value], Keyed, Append<Code2, Inner>>
+							: Unclosed<'}', After>
+					: never
+				: Operand<T, Scope, [], [], St>;
 
 /** The name and what comes after the `=`. A pattern for both at once would find a `=` that is further on. */
 type AssignedName<T> = T extends `‹${infer Name}›¦${infer Rest}` ? Rest extends `=¦${infer After}` ? [Name, After] : 0 : 0;
 
 type KeyedItem<Key, T, Scope extends string, St extends State, Values extends unknown[], Keyed extends unknown[], Code> =
-	Operand<T, Scope, [], [], St> extends infer Found
-		? Found extends [infer Value, infer After, infer Inner, infer St2 extends State]
-			? After extends `${',' | ';'}¦${infer Rest}`
-				? Constructor<Rest, Scope, St2, Values, [...Keyed, [Key, Value]], Append<Code, Inner>>
-				: After extends `}¦${infer End}` ? Append<Code, Inner> extends infer Code2 ? [Values, End, Code2, St2, [...Keyed, [Key, Value]]] : never
-				: Unclosed<'}', After>
-			: Found
-		: never;
+	Operand<T, Scope, [], [], St> extends [infer Value, infer After, infer Inner, infer St2 extends State]
+		? After extends `${',' | ';'}¦${infer Rest}`
+			? Constructor<Rest, Scope, St2, Values, [...Keyed, [Key, Value]], Append<Code, Inner>>
+			: After extends `}¦${infer End}` ? Append<Code, Inner> extends infer Code2 ? [Values, End, Code2, St2, [...Keyed, [Key, Value]]] : never
+			: Unclosed<'}', After>
+		: Operand<T, Scope, [], [], St>;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Functions
 
 /** From the parameters to `end`. Gives the function's number, which is also the label of its first block. */
-type FunctionBody<T, Scope extends string, St extends State, Self extends string = '', SelfVar extends string = ''> =
+type FunctionBody<T, Scope extends string, St extends State, Self extends string = '', SelfVar extends string = '', SelfName extends string = ''> =
 	T extends `(¦${infer Names})¦${infer Body}`
 		? Parameters<`${Self}${Names}`, St[1], `|${St[1]}|${Scope}`, T> extends [infer Code, infer Inner extends string]
 			? Statements<Body, Code, Inner, ['function', St[1]], FunctionState<St>> extends infer Result
-				? Result extends [infer After, infer Code, infer St2 extends State]
+				? Result extends [infer After extends string, infer Code, infer St2 extends State]
 					? After extends `end¦${infer Rest}`
-						? TagFunction<St2[2] | [St2[3], Code, 'return'], St[1], SelfVar> extends infer Tagged
+						? (SelfName extends '' ? St2[2] | [St2[3], Code, 'return']
+							: Body extends `${infer Own}${After}`
+								? Own extends `${string}‹${SelfName}›¦(¦${string}` ? TagFunction<St2[2] | [St2[3], Code, 'return'], St[1], SelfVar> : St2[2] | [St2[3], Code, 'return']
+								: St2[2] | [St2[3], Code, 'return']
+						) extends infer Tagged
 							? [St[1], Rest, [St2[0], St2[1], St[2] | Tagged, St[3]]]
 							: never
 						: Unclosed<'end', After>
@@ -566,49 +572,53 @@ type CloseIn<Inner, Code, T> =
 type End<T, Code, Scope, Stack, St extends State, F extends Fuel, Before> =
 	Stack extends [infer Kind, infer Id extends string, infer Outer extends string, infer A, infer B, infer Rest]
 		? CloseBlock<Code, Kind, Id, Scope, Outer, Before> extends infer Code
-			? Kind extends 'if' | 'for' | 'while' | 'each' | 'do'
-				? (Kind extends 'if'
-					? B extends 0
+			? Kind extends 'if'
+				? B extends 0
+					? Code extends ['increment', unknown, unknown, 0, unknown, ['if', ...unknown[]]]
 						? Code extends ['increment', infer Var, infer Expr, 0, unknown, ['if', A, infer Cond, 0, infer IfPos, infer Before]]
-							? [['if inc', Var, Cond, Expr, IfPos, Before], St]
-							: [[], Closed<St, Code, A, A & string>]
-						: [[], A extends 0 ? Closed<St, Code, B, B & string> : Closed<[St[0], St[1], St[2] | [A, [], B], St[3]], Code, B, B & string>]
-					: Kind extends 'for' ? [[], Closed<St, [A, B, `b${Id}`, 0, 0, Code], `x${Id}`, `x${Id}`>]
-					: Kind extends 'while'
-						? A extends [infer Condition, infer Inner]
-							? Append<Code, Inner> extends infer Code2 ? [[], Closed<St, ['loop', `‹~${Id}›`, Condition, `b${Id}`, B, Code2], `x${Id}`, `x${Id}`>] : never
-							: never
-						: Kind extends 'each'
-							? [
-								Scope extends `${string}~${Id}~&${string}` ? ['close', `‹@${Id}›`, 0, 0, Before, []] : [],
-								Closed<St, ['each', `‹@${Id}›`, A, `b${Id}`, B, Code], `x${Id}`, `x${Id}`>,
-							]
-							: [Code, St]
-				) extends [infer NextCode, infer NextSt extends State]
-					? Block<T, NextCode, Outer, Rest, NextSt, F>
-					: never
-				: Kind extends 'unroll'
-					? A extends [infer Name extends string, infer Current extends string, infer To extends string, infer Body]
-						? Current extends To ? Block<T, Code, Outer, Rest, St, F>
-							: AddOne<Current> extends infer NextVal extends string
-								? Block<Body, Code, `!‹${Name}›=${NextVal}¦${Outer}`, ['unroll', Id, Outer, [Name, NextVal, To, Body], 0, Rest], St, F>
-								: never
+							? Block<T, ['if inc', Var, Cond, Expr, IfPos, Before], Outer, Rest, St, F>
+							: Block<T, [], Outer, Rest, Closed<St, Code, A, A & string>, F>
+						: Block<T, [], Outer, Rest, Closed<St, Code, A, A & string>, F>
+					: A extends 0
+						? Block<T, [], Outer, Rest, Closed<St, Code, B, B & string>, F>
+						: Block<T, [], Outer, Rest, Closed<[St[0], St[1], St[2] | [A, [], B], St[3]], Code, B, B & string>, F>
+				: Kind extends 'for' ? Block<T, [], Outer, Rest, Closed<St, [A, B, `b${Id}`, 0, 0, Code], `x${Id}`, `x${Id}`>, F>
+				: Kind extends 'while'
+					? A extends [infer Condition, infer Inner]
+						? Append<Code, Inner> extends infer Code2 ? Block<T, [], Outer, Rest, Closed<St, ['loop', `‹~${Id}›`, Condition, `b${Id}`, B, Code2], `x${Id}`, `x${Id}`>, F> : never
 						: never
-					: Kind extends 'peel'
-						? A extends [infer Name extends string, infer From extends string, infer To extends string, infer Body, infer Variable extends string, infer ForT]
-							? AddOne<From> extends infer NextFrom extends string
-								? OpenLoop<
-									Body,
-									['range', `${Variable}${NextFrom}¦${To}¦`, 0, 0, ForT, WrapPeel<Code>],
-									`!‹${Name}›=${Variable}¦${Outer}`,
-									Outer,
-									['for', 'next', Variable, Rest],
-									St,
-									F
-								>
+					: Kind extends 'each'
+						? Block<
+							T,
+							Scope extends `${string}~${Id}~&${string}` ? ['close', `‹@${Id}›`, 0, 0, Before, []] : [],
+							Outer,
+							Rest,
+							Closed<St, ['each', `‹@${Id}›`, A, `b${Id}`, B, Code], `x${Id}`, `x${Id}`>,
+							F
+						>
+						: Kind extends 'do' ? Block<T, Code, Outer, Rest, St, F>
+						: Kind extends 'unroll'
+							? A extends [infer Name extends string, infer Current extends string, infer To extends string, infer Body]
+								? Current extends To ? Block<T, Code, Outer, Rest, St, F>
+									: AddOne<Current> extends infer NextVal extends string
+										? Block<Body, Code, `!‹${Name}›=${NextVal}¦${Outer}`, ['unroll', Id, Outer, [Name, NextVal, To, Body], 0, Rest], St, F>
+										: never
 								: never
-							: never
-						: ExpectedEnd<Stack, Before>
+							: Kind extends 'peel'
+								? A extends [infer Name extends string, infer From extends string, infer To extends string, infer Body, infer Variable extends string, infer ForT]
+									? AddOne<From> extends infer NextFrom extends string
+										? OpenLoop<
+											Body,
+											['range', `${Variable}${NextFrom}¦${To}¦`, 0, 0, ForT, WrapPeel<Code>],
+											`!‹${Name}›=${Variable}¦${Outer}`,
+											Outer,
+											['for', 'next', Variable, Rest],
+											St,
+											F
+										>
+										: never
+									: never
+								: ExpectedEnd<Stack, Before>
 			: never
 		: Stack extends ['function', ''] ? ExpectedEnd<Stack, Before> : [Before, Code, St];
 
@@ -616,11 +626,9 @@ type Else<First, T, Code, Inside, Stack, St extends State, F extends Fuel, Befor
 	Stack extends ['if', infer Id extends string, infer Scope extends string, infer A extends string, unknown, infer Outer]
 		? Closed<St, CloseBlock<Code, 'if', Id, Inside, Scope, Before>, `d${Id}`, A> extends infer St2 extends State
 			? First extends 'else' ? Block<T, [], Scope, ['if', Id, Scope, 0, `d${Id}`, Outer], St2, F>
-				: Operand<T, Scope, [], [], St2> extends infer Found
-					? Found extends [infer Condition, `then¦${infer Body}`, infer Code2, infer St3 extends State]
-						? Block<Body, ['if', `${A}'`, Condition, 0, T, Code2], Scope, ['if', Id, Scope, `${A}'`, `d${Id}`, Outer], St3, F>
-						: ExpectedAfter<Found, '\'then\''>
-					: never
+				: Operand<T, Scope, [], [], St2> extends [infer Condition, `then¦${infer Body}`, infer Code2, infer St3 extends State]
+					? Block<Body, ['if', `${A}'`, Condition, 0, T, Code2], Scope, ['if', Id, Scope, `${A}'`, `d${Id}`, Outer], St3, F>
+					: ExpectedAfter<Operand<T, Scope, [], [], St2>, '\'then\''>
 			: never
 		: ExpectedEnd<Stack, Before>;
 
@@ -636,37 +644,34 @@ type OpenLoop<T, Code, Scope extends string, Outer, Entry, St extends State, F e
 
 type Until<T, Code, Scope extends string, Stack, St extends State, F extends Fuel, Before> =
 	Stack extends ['repeat', infer Id extends string, infer Outer extends string, unknown, unknown, infer Rest]
-		? Operand<T, Scope, [], Code, St> extends infer Found
-			? Found extends [infer Condition, infer After, infer Code2, infer St2 extends State]
-				? Combine<'not', 0, Condition> extends infer Again
-					? CloseBlock<[], 'repeat', Id, Scope, Outer, T> extends infer Closing
-						? Block<After, [], Outer, Rest, Closed<St2, ['loop', `‹~${Id}›`, Closing extends [] ? Again : '‹%›', `b${Id}`, T, Closing extends [] ? Code2 : Append<['let', '‹%›', Again, 0, T, Code2], Closing>], `x${Id}`, `x${Id}`>, F>
-						: never
+		? Operand<T, Scope, [], Code, St> extends [infer Condition, infer After, infer Code2, infer St2 extends State]
+			? Combine<'not', 0, Condition> extends infer Again
+				? CloseBlock<[], 'repeat', Id, Scope, Outer, T> extends infer Closing
+					? Block<After, [], Outer, Rest, Closed<St2, ['loop', `‹~${Id}›`, Closing extends [] ? Again : '‹%›', `b${Id}`, T, Closing extends [] ? Code2 : Append<['let', '‹%›', Again, 0, T, Code2], Closing>], `x${Id}`, `x${Id}`>, F>
 					: never
-				: Found
-			: never
+				: never
+			: Operand<T, Scope, [], Code, St>
 		: ExpectedEnd<Stack, Before>;
 
 type BlockEnd = `${'end' | 'else' | 'elseif' | 'until' | '$'}¦${string}`;
 
 type Return<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
-	(T extends BlockEnd ? [T, [], Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>]
+	T extends BlockEnd ? Block<T, [], Scope, Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>, F>
 		: T extends `;¦${infer Rest}`
-			? Rest extends BlockEnd ? [Rest, [], Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>] : ExpectedEnd<Stack, Rest>
+			? Rest extends BlockEnd ? Block<Rest, [], Scope, Stack, Closed<St, Code, ReturnNothing, `u${St[1]}`>, F> : ExpectedEnd<Stack, Rest>
 			: List<T, Scope, St> extends [infer Values, infer After, infer Inner, infer St2 extends State]
 				? (After extends `;¦${infer Rest}` ? Rest : After) extends infer T2
 					? T2 extends BlockEnd
-						? [Values, Inner, T2, Stack] extends [[infer Value], [], `end¦${infer Rest}`, ['if', string, Scope, infer Label, 0, infer Outer]]
-							? Code extends ['if', Label, infer Cond, 0, infer IfPos, infer Before]
-								? [Rest, ['if ret', Value, Cond, 0, IfPos, Before], Outer, St2]
-								: [T2, [], Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>]
-							: [T2, [], Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>]
+						// `if condition then return value end` is one instruction. Most returns are something else, and those get the cheap question
+						? [Code, Stack] extends [['if', ...unknown[]], ['if', ...unknown[]]]
+							? [T2, Values, Inner, Code, Stack] extends [`end¦${infer Rest}`, [infer Value], [], ['if', infer Label, infer Cond, 0, infer IfPos, infer Before], ['if', string, Scope, infer Opened, 0, infer Outer]]
+								? Label extends Opened ? Block<Rest, ['if ret', Value, Cond, 0, IfPos, Before], Scope, Outer, St2, F>
+									: Block<T2, [], Scope, Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>, F>
+								: Block<T2, [], Scope, Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>, F>
+							: Block<T2, [], Scope, Stack, Closed<St2, ReturnCode<Values, Append<Code, Inner>, T, Scope>, 0, `u${St2[1]}`>, F>
 						: ExpectedEnd<Stack, T2>
 					: never
-				: List<T, Scope, St>
-	) extends infer Next
-		? Next extends [infer NextT, infer NextCode, infer NextStack, infer NextSt extends State] ? Block<NextT, NextCode, Scope, NextStack, NextSt, F> : Next
-		: never;
+				: List<T, Scope, St>;
 
 /** `return call()` does not need to come back, so recursion that way can go on forever, unless there is something to close first. */
 type ReturnCode<Values, Code, T, Scope> =
@@ -684,7 +689,8 @@ type TailCall<Code, Variable> =
 
 /** Constant numeric bounds can be checked once and stored as the initial loop cell. */
 type FixedRange<From, To> =
-	Extract<From | To, Dynamic | NotAnInteger> extends never ? Less<To, From> extends 'false' ? true : false : false;
+	// asking whether an `Extract` of both is `never` gets an answer before they are known
+	From extends Dynamic | NotAnInteger ? false : To extends Dynamic | NotAnInteger ? false : Less<To, From> extends 'false' ? true : false;
 
 /** Small constant numeric `for` loops without control jumps or closures can be unrolled with constant loop values. */
 type CanUnroll<From, To, By, T> =
@@ -697,24 +703,19 @@ type CanUnroll<From, To, By, T> =
 		: false;
 
 /** Splits a single-block peeled iteration at its `peel-mark` into `['peel', PeelBody, ..., Before]`, or leaves multi-block peels unchanged. */
-type WrapPeel<Code, Acc extends unknown[] = []> =
+type WrapPeel<Code, Acc extends unknown[] = [], All = Code> =
 	Code extends ['peel-mark', 0, 0, 0, 0, infer Before] ? ['peel', Acc, 0, 0, 0, Before]
 		: Code extends [infer Op, infer K, infer A, infer B, infer Pos, infer Before]
-			? WrapPeel<Before, [[Op, K, A, B, Pos], ...Acc]>
-			: Code;
-
-/** Whether `Code` starts with at least one local initialized to an integer constant. */
-type HasConstInit<Code> =
-	Code extends ['let', `‹${string}`, infer Val, 0, unknown, unknown] ? IsIntConstant<Val> : false;
+			? WrapPeel<Before, [[Op, K, A, B, Pos], ...Acc], All>
+			: All;
 
 /** Peels the first iteration of a constant-bound loop preceded by constant local initializers. */
 type CanPeel<From, To, By, T, Code> =
-	By extends '1'
-		? [IsIntConstant<From>, IsIntConstant<To>, HasConstInit<Code>] extends [true, true, true]
-			? Less<From, To> extends 'true'
-				? T extends `${string}${'break' | 'goto' | '::' | 'function' | '<'}¦${string}` ? false : true
+	Code extends ['let', `‹${string}`, string, 0, unknown, unknown]
+		? T extends `${string}${'break' | 'goto' | '::' | 'function' | '<'}¦${string}` ? false
+			: By extends '1'
+				? [IsIntConstant<From>, IsIntConstant<To>, IsIntConstant<Code[2]>] extends [true, true, true] ? Less<From, To> extends 'true' ? true : false : false
 				: false
-			: false
 		: false;
 
 type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
@@ -723,7 +724,8 @@ type For<T, Code, Scope extends string, Stack, St extends State, F extends Fuel>
 			? ForRange<Range> extends [infer From, infer To, infer By]
 				// a name of its own, because the limit is in the same cell
 				? [`‹${Name}#${St2[1]}›`, Append<Code, Inner>] extends [infer Variable extends string, infer Code2]
-					? CanUnroll<From, To, By, Body> extends true
+					// a loop that only runs once costs more to parse again than to run
+					? (Stack extends ['function', ''] ? false : CanUnroll<From, To, By, Body>) extends true
 						? Block<Body, Code2, `!‹${Name}›=${From & string}¦${Scope}`, ['unroll', St2[1], Scope, [Name, From, To, Body], 0, Stack], Counted<St2>, F>
 						: CanPeel<From, To, By, Body, Code2> extends true
 							? Block<Body, ['peel-mark', 0, 0, 0, 0, Code2], `!‹${Name}›=${From & string}¦${Scope}`, ['peel', St2[1], Scope, [Name, From, To, Body, Variable, T], 0, Stack], Counted<St2>, F>
@@ -805,26 +807,23 @@ type AttributeAndNames<T> =
 	Attribute<T> extends infer Marked ? Marked extends [infer Mark extends string, infer Rest] ? NameList<Rest, Mark> : Marked : never;
 
 type Local<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
-	(AssignedName<T> extends [infer Name extends string, infer Rest]
+	AssignedName<T> extends [infer Name extends string, infer Rest]
 		? Operand<Rest, Scope, [], Code, St> extends [infer Value, infer After, infer Code2, infer St2 extends State]
-			? After extends `,¦${string}` ? 'list'
-				: Declare<Scope, Name> extends infer Variable extends string
-					? [After, Store<Variable, Value, Code2, T>, `‹${Name}›=${Variable}¦${Scope}`, [RecordConstant<St2[0], Variable, Value>, St2[1], St2[2], St2[3]]]
-					: never
+			? After extends `,¦${string}` ? LocalList<T, Code, Scope, Stack, St, F>
+				: Value extends NotRecorded
+					? Declare<Scope, Name> extends infer Variable extends string ? Block<After, Store<Variable, Value, Code2, T>, `‹${Name}›=${Variable}¦${Scope}`, Stack, St2, F> : never
+					: DeclareConstant<Scope, Name, Value> extends infer Variable extends string
+						? Block<After, ['let', Variable, Value, 0, T, Code2], `‹${Name}›=${Variable}¦${Scope}`, Stack, [RecordConstant<St2[0], Variable, Value>, St2[1], St2[2], St2[3]], F>
+						: never
 			: Operand<Rest, Scope, [], Code, St>
 		: T extends `function¦‹${infer Name}›¦${infer Rest}`
 			? Declare<Scope, Name> extends infer Variable extends string
-				? FunctionBody<Rest, `‹${Name}›=${Variable}¦${Scope}`, St, '', Variable> extends [infer Id, infer After, infer St2 extends State]
-					? [After, ['function', Variable, Id, 0, T, Code], `‹${Name}›=${Variable}¦${Scope}`, [RecordFn<St2[0], Variable>, St2[1], St2[2], St2[3]]]
-					: FunctionBody<Rest, `‹${Name}›=${Variable}¦${Scope}`, St, '', Variable>
+				? FunctionBody<Rest, `‹${Name}›=${Variable}¦${Scope}`, St, '', Variable, Name> extends [infer Id, infer After, infer St2 extends State]
+					? Block<After, ['function', Variable, Id, 0, T, Code], `‹${Name}›=${Variable}¦${Scope}`, Stack, St2, F>
+					: FunctionBody<Rest, `‹${Name}›=${Variable}¦${Scope}`, St, '', Variable, Name>
 				: never
 			: T extends `function¦${infer Rest}` ? Expected<'<name>', Rest>
-			: 'list'
-	) extends infer Next
-		? Next extends 'list' ? LocalList<T, Code, Scope, Stack, St, F>
-			: Next extends [infer After, infer Code2, infer Inside extends string, infer St2 extends State] ? Block<After, Code2, Inside, Stack, St2, F>
-			: Next
-		: never;
+			: LocalList<T, Code, Scope, Stack, St, F>;
 
 /** Makes the instruction that found the value store it, if there is one, and stores it with another one otherwise. */
 type Store<Variable extends string, Value, Code, T> =
@@ -837,17 +836,13 @@ type Store<Variable extends string, Value, Code, T> =
 type LocalList<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
 	AttributeAndNames<T> extends infer Listed
 		? Listed extends [infer Names, infer Rest]
-			? (Rest extends `=¦${infer List1}`
+			? Rest extends `=¦${infer List1}`
 				? List<List1, Scope, St> extends [infer Values, infer After, infer Inner, infer St2 extends State]
-					? [After, Values, Append<Code, Inner>, St2]
-					: List<List1, Scope, St>
-				: [Rest, [], Code, St]
-			) extends infer Prep
-				? Prep extends [infer After, infer Values, infer Code1, infer St2 extends State]
-					? DeclareLocals<Names, Values, Code1, Scope, T, [], St2[0]> extends [infer Code2, infer Inside extends string, infer Recorded extends string]
+					? DeclareLocals<Names, Values, Append<Code, Inner>, Scope, T, [], St2[0]> extends [infer Code2, infer Inside extends string, infer Recorded extends string]
 						? Block<After, Code2, Inside, Stack, [Recorded, St2[1], St2[2], St2[3]], F>
 						: never
-					: Prep
+					: List<List1, Scope, St>
+				: DeclareLocals<Names, [], Code, Scope, T, [], St[0]> extends [infer Code2, infer Inside extends string, infer Recorded extends string] ? Block<Rest, Code2, Inside, Stack, [Recorded, St[1], St[2], St[3]], F>
 				: never
 			: Listed
 		: never;
@@ -859,21 +854,24 @@ type LocalList<T, Code, Scope extends string, Stack, St extends State, F extends
 type DeclareLocals<Names, Values, Code, Scope extends string, T, ToClose = [], Recorded extends string = ''> =
 	Names extends [infer Marked extends string, ...infer Rest]
 		? TakeValue<Values> extends [infer Value, infer Others]
-			? (Marked extends `!&${infer Plain}` ? [Plain, '&!'] : Marked extends `!${infer Name}` ? [Name, '!'] : [Marked, '']) extends [infer Plain extends string, infer Prefix extends string]
-				? Declare<Scope, Plain> extends infer Variable extends string
-					? DeclareLocals<
-						Rest,
-						Others,
-						['let', Variable, Value, 0, T, Code],
-						`${Prefix}‹${Plain}›=${Variable}¦${Scope}`,
-						T,
-						Prefix extends '&!' ? [Variable, Plain] : ToClose,
-						Prefix extends '&!' ? Recorded : RecordConstant<Recorded, Variable, Value>
-					>
-					: never
-				: never
+			? Marked extends `!${infer Name}`
+				? Name extends `&${infer Plain}`
+					? Declare<Scope, Plain> extends infer Variable extends string
+						? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `&!‹${Plain}›=${Variable}¦${Scope}`, T, [Variable, Plain], Recorded>
+						: never
+					: DeclareLocal<Rest, Others, Name, Value, Code, Scope, T, ToClose, Recorded, '!'>
+				: DeclareLocal<Rest, Others, Marked, Value, Code, Scope, T, ToClose, Recorded, ''>
 			: never
 		: [ToClose extends [infer Variable, infer Name] ? ['to close', Variable, Name, Variable, T, Code] : Code, Scope, Recorded];
+
+type DeclareLocal<Rest, Others, Name extends string, Value, Code, Scope extends string, T, ToClose, Recorded extends string, Mark extends string> =
+	Value extends NotRecorded
+		? Declare<Scope, Name> extends infer Variable extends string
+			? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `${Mark}‹${Name}›=${Variable}¦${Scope}`, T, ToClose, Recorded>
+			: never
+		: DeclareConstant<Scope, Name, Value> extends infer Variable extends string
+			? DeclareLocals<Rest, Others, ['let', Variable, Value, 0, T, Code], `${Mark}‹${Name}›=${Variable}¦${Scope}`, T, ToClose, RecordConstant<Recorded, Variable, Value>>
+			: never;
 
 /** The next value of a list, and what is left of it. The end of an open list counts up the values taken. */
 type TakeValue<Values> =
@@ -913,27 +911,23 @@ type AssignCode<Variable extends string, Value, Code, T> =
 
 /** Anything else that starts with a name or a parenthesis: a call, or something to assign to. */
 type AssignmentOrCall<T, Code, Scope extends string, Stack, St extends State, F extends Fuel> =
-	Operand<T, Scope, [], [], St> extends infer Found
-		? Found extends [infer Target, infer After, infer Inner, infer St2 extends State]
-			? After extends `${'=' | ','}¦${string}`
-				? Targets<After, Scope, Append<Code, Inner>, St2, [], Target, T> extends infer Listed
-					? Listed extends [infer All, infer Rest, infer Code2, infer St3 extends State]
-						? List<Rest, Scope, St3> extends infer Found2
-							? Found2 extends [infer Values, infer Final, infer Inner2, infer St4 extends State]
-								? AssignAll<All, Values, Scope, Code2, Inner2, St4, T> extends infer Result
-									? Result extends [infer Code3, infer St5 extends State] ? Block<Final, Code3, Scope, Stack, St5, F> : Result
-									: never
-								: Found2
+	Operand<T, Scope, [], [], St> extends [infer Target, infer After, infer Inner, infer St2 extends State]
+		? After extends `${'=' | ','}¦${string}`
+			? Targets<After, Scope, Append<Code, Inner>, St2, [], Target, T> extends infer Listed
+				? Listed extends [infer All, infer Rest, infer Code2, infer St3 extends State]
+					? List<Rest, Scope, St3> extends [infer Values, infer Final, infer Inner2, infer St4 extends State]
+						? AssignAll<All, Values, Scope, Code2, Inner2, St4, T> extends infer Result
+							? Result extends [infer Code3, infer St5 extends State] ? Block<Final, Code3, Scope, Stack, St5, F> : Result
 							: never
-						: Listed
-					: never
-				: Inner extends ['call', Target, infer Callee, infer Values, infer Position, infer Before]
-					// a call that is a statement does not need its results
-					? Block<After, Append<Code, ['call', '', Callee, Values, Position, Before]>, Scope, Stack, St2, F>
-					: Target extends ['pure', ...unknown[]] ? Block<After, ['let', '‹%›', Target, 0, T, Append<Code, Inner>], Scope, Stack, St2, F>
-					: SyntaxError<'syntax error near ', After>
-			: Found
-		: never;
+						: List<Rest, Scope, St3>
+					: Listed
+				: never
+			: Inner extends ['call', Target, infer Callee, infer Values, infer Position, infer Before]
+				// a call that is a statement does not need its results
+				? Block<After, Append<Code, ['call', '', Callee, Values, Position, Before]>, Scope, Stack, St2, F>
+				: Target extends ['pure', ...unknown[]] ? Block<After, ['let', '‹%›', Target, 0, T, Append<Code, Inner>], Scope, Stack, St2, F>
+				: SyntaxError<'syntax error near ', After>
+		: Operand<T, Scope, [], [], St>;
 
 /** The targets up to the `=`, each a table and a key, or the name of a variable. `Last` started at `Before`. */
 type Targets<T, Scope extends string, Code, St extends State, All extends unknown[], Last, Before> =
@@ -944,11 +938,9 @@ type Targets<T, Scope extends string, Code, St extends State, All extends unknow
 				// values are stored from right to left, but the error is about the first name that cannot be assigned to
 				? (Target extends string ? Assign<Scope, Target, 'nil', [], St, T> : 0) extends infer Early
 					? Early extends AnyError ? Early
-						: Operand<Rest, Scope, [], [], St> extends infer Found
-							? Found extends [infer Next, infer After, infer Inner, infer St2 extends State]
-								? Targets<After, Scope, Append<Code, Inner>, St2, [...All, Target], Next, Rest>
-								: Found
-							: never
+						: Operand<Rest, Scope, [], [], St> extends [infer Next, infer After, infer Inner, infer St2 extends State]
+							? Targets<After, Scope, Append<Code, Inner>, St2, [...All, Target], Next, Rest>
+							: Operand<Rest, Scope, [], [], St>
 					: never
 				: Expected<'\'=\'', T>
 		: never;
@@ -1004,19 +996,11 @@ type KeepEntry<Table, Key, Value, Scope, Code, St extends State, T> =
 			: never
 		: never;
 
-/** Whether an expression mentions any variable in `Vars`. */
+/** Whether an expression can mention any variable in `Vars`. */
 type UsesAny<Value, Vars> =
 	Value extends string ? Value extends Vars ? true : false
-		: Value extends [infer Operator, infer A, infer B, ...unknown[]]
-			? Operator extends 'pure' ? UsesAnyList<B, Vars>
-				: Operator extends 'item' ? A extends Vars ? true : false
-				: UsesAny<A, Vars> extends true ? true : UsesAny<B, Vars>
-			: false;
-
-type UsesAnyList<List, Vars> =
-	List extends ['...', infer First, infer Variable] ? Variable extends Vars ? true : UsesAnyList<First, Vars>
-		: List extends [infer First, ...infer Rest] ? UsesAny<First, Vars> extends true ? true : UsesAnyList<Rest, Vars>
-		: false;
+		: Value extends [unknown, string, string | 0] ? Value extends { 1: Vars; } | { 2: Vars; } ? true : false
+		: Value extends Uses<Vars> ? true : false;
 
 /** The local variable names of all targets, or `never` if any target is not a plain local. */
 type LocalTargets<Targets, Scope extends string, Found = never> =
@@ -1030,16 +1014,23 @@ type LocalTargets<Targets, Scope extends string, Found = never> =
 type AssignSeveral<Targets, Values, Scope extends string, Code, St extends State, T, Pending = [], TablesOnly = Targets extends ['.', unknown, unknown][] ? true : false> =
 	Targets extends [infer Target, ...infer Rest]
 		? TakeValue<Values> extends [infer Value, infer Others]
-			// The last value is stored first. Assign directly when it is a variable or independent of later local targets.
+			// The last value is stored first. Assign directly when it is a literal or independent of later local targets.
 			? (Targets extends [string] ? [[Value], Code, St]
 				: Target extends ['.', infer Table, infer Key]
 					? TablesOnly extends true ? KeepEntry<Table, Key, Value, Scope, Code, St, T> : KeepAll<[Table, Key, Value], Scope, Code, St, T>
-					: LocalTargets<Targets, Scope> extends infer AllLocals
-						? AllLocals extends 0 ? KeepAll<[Value], Scope, Code, St, T>
-							: LocalTargets<Rest, Scope> extends infer LaterLocals
-								? UsesAny<Value, LaterLocals> extends false ? [[Value], Code, St] : KeepAll<[Value], Scope, Code, St, T>
-								: never
-						: never
+					: Value extends string
+						? Value extends `‹${string}` | `⟨${string}`
+							? LocalTargets<Targets, Scope> extends 0 ? KeepAll<[Value], Scope, Code, St, T>
+								: Value extends `‹${string}`
+									? LocalTargets<Rest, Scope> extends infer LaterLocals
+										? Value extends LaterLocals ? KeepAll<[Value], Scope, Code, St, T> : [[Value], Code, St]
+										: never
+									: [[Value], Code, St]
+							: [[Value], Code, St]
+						: LocalTargets<Targets, Scope> extends 0 ? KeepAll<[Value], Scope, Code, St, T>
+						: LocalTargets<Rest, Scope> extends infer LaterLocals
+							? UsesAny<Value, LaterLocals> extends false ? [[Value], Code, St] : KeepAll<[Value], Scope, Code, St, T>
+							: never
 			) extends [infer Kept, infer Code2, infer St2 extends State]
 				? AssignSeveral<Rest, Others, Scope, Code2, St2, T, [Pending, Target, Kept], TablesOnly>
 				: never
@@ -1062,19 +1053,15 @@ type FunctionStatement<T, Code, Scope extends string, Stack, St extends State, F
 			// finds out that it cannot be assigned to before going through all of it
 			? Assign<Scope, Name, 'nil', Code, St, T> extends infer Early
 				? Early extends AnyError ? Early
-					: FunctionBody<Rest, Scope, St> extends infer Found
-						? Found extends [infer Id, infer After, infer St2 extends State]
-							? Assign<Scope, Name, `‹%${St2[1]}›`, ['function', `‹%${St2[1]}›`, Id, 0, T, Code], Counted<St2>, T> extends [infer Code2, infer St3 extends State]
-								? Block<After, Code2, Scope, Stack, St3, F>
-								: never
-							: Found
-						: never
+					: FunctionBody<Rest, Scope, St> extends [infer Id, infer After, infer St2 extends State]
+						? Assign<Scope, Name, `‹%${St2[1]}›`, ['function', `‹%${St2[1]}›`, Id, 0, T, Code], Counted<St2>, T> extends [infer Code2, infer St3 extends State]
+							? Block<After, Code2, Scope, Stack, St3, F>
+							: never
+						: FunctionBody<Rest, Scope, St>
 				: never
-			: Operand<`‹${Name}›¦;¦`, Scope, [], [], St> extends infer Found
-				? Found extends [infer Target, unknown, unknown, infer St2 extends State]
-					? FunctionField<Target, Rest, Code, Scope, Stack, St2, Fuel, T>
-					: Found
-				: never
+			: Operand<`‹${Name}›¦;¦`, Scope, [], [], St> extends [infer Target, unknown, unknown, infer St2 extends State]
+				? FunctionField<Target, Rest, Code, Scope, Stack, St2, Fuel, T>
+				: Operand<`‹${Name}›¦;¦`, Scope, [], [], St>
 		: Expected<'<name>', T>;
 
 type FunctionField<Target, T, Code, Scope extends string, Stack, St extends State, F extends Fuel, Position> =
@@ -1150,9 +1137,9 @@ type Unmarked<Name extends string> = Name extends `!${infer Plain}` ? Plain : Na
 // Linking
 
 /** The variables that are assigned to and captured, by functions that then have to share them. */
-type BoxesOf<Names, All = Names> =
+type BoxVarsOf<Names, All = Names> =
 	Names extends `${string}a‹${infer Name}›${infer Rest}`
-		? (All extends `${string}c‹${Name}›${string}` ? `‹${Name}›` | `=‹${Name}›` : never) | BoxesOf<Rest, All>
+		? (All extends `${string}c‹${Name}›${string}` ? `‹${Name}›` : never) | BoxVarsOf<Rest, All>
 		: never;
 
 type ChangingGlobals<Names, All = Names> =
@@ -1215,19 +1202,22 @@ type HeadEqIf<Code, Var extends string, Tail = []> =
 			? HeadEqIf<Before, Var, [Op, K, A, B, Pos, Tail]>
 			: 0;
 
-/** Packed invariant context for `Link` so recursive calls pass only 3 parameters. */
-interface LinkCtx { 0: unknown; 1: string; 2: string; 3: unknown; 4: Fact | 0; }
+/** Extra link context; `0` in the common case when there are no string constants, self-pure tags, or switch chains. */
+type LinkExtra = 0 | [strConsts: string, selfTag: unknown, elseIf: Fact | 0];
 
 /** Walks consecutive `elseif var == "lit"` blocks to build an O(1) jump table `[Pairs, DefaultLabel]`. */
-type CollectSwitch<Label extends string, Var extends string, Ctx extends LinkCtx, Seen = never, Pairs = never> =
-	Extract<Ctx[4], [Label, ...unknown[]]> extends [Label, infer Code, infer BlockNext, ...unknown[]]
+type CollectSwitch<Label extends string, Var extends string, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string, Seen = never, Pairs = never> =
+	Extract<ElseIf, [Label, ...unknown[]]> extends [Label, infer Code, infer BlockNext, ...unknown[]]
 		? HeadEqIf<Code, Var> extends [infer NextLabel extends string, infer Lit extends string, infer ArmFwd]
 			? CollectSwitch<
 				NextLabel,
 				Var,
-				Ctx,
+				Boxes,
+				Consts,
+				ElseIf,
+				StrConsts,
 				Seen | Lit,
-				Lit extends Seen ? Pairs : Pairs | [Lit, Link<FlipChain<ArmFwd>, TailOf<BlockNext, Ctx>, [Ctx[0], Ctx[1], Ctx[2], 0, Ctx[4]]>]
+				Lit extends Seen ? Pairs : Pairs | [Lit, Link<FlipChain<ArmFwd>, TailOf<BlockNext, Boxes, Consts, ElseIf, StrConsts>, Boxes, Consts, [StrConsts, 0, ElseIf]>]
 			>
 			: [Pairs, Label]
 		: [Pairs, Label];
@@ -1240,31 +1230,31 @@ type FlipChain<Code, Acc = []> =
 type SwitchMap<Pairs extends [string, unknown]> = { [key: string]: unknown; } & { [P in Pairs as P[0]]: P[1] };
 
 /** Inlines empty trampoline blocks and tiny loop-tail blocks (`next`, `increment` + `loop`) directly into switch arms. */
-type TailOf<Next, Ctx extends LinkCtx> =
+type TailOf<Next, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string> =
 	Next extends 'return' ? ReturnNothing
 		: Next extends string
-			? Extract<Ctx[4], [Next, ...unknown[]]> extends [Next, infer Code, infer Target, ...unknown[]]
+			? Extract<ElseIf, [Next, ...unknown[]]> extends [Next, infer Code, infer Target, ...unknown[]]
 				? Code extends [] ? Target extends 'return' ? ReturnNothing : Target
 					: Code extends ['next' | 'next by' | 'loop', unknown, unknown, unknown, unknown, []]
-						? Link<Code, Target extends 'return' ? ReturnNothing : Target, [Ctx[0], Ctx[1], Ctx[2], 0, 0]>
+						? Link<Code, Target extends 'return' ? ReturnNothing : Target, Boxes, Consts, StrConsts extends '' ? 0 : [StrConsts, 0, 0]>
 						: Code extends ['loop', unknown, unknown, unknown, unknown, ['increment', unknown, unknown, unknown, unknown, []]]
-							? Link<Code, Target extends 'return' ? ReturnNothing : Target, [Ctx[0], Ctx[1], Ctx[2], 0, 0]>
+							? Link<Code, Target extends 'return' ? ReturnNothing : Target, Boxes, Consts, StrConsts extends '' ? 0 : [StrConsts, 0, 0]>
 							: Next
 				: Next
 			: Next;
 
 /** The compiler only works out the ones that are used. */
-type LinkAll<Facts extends Fact, Boxes, Consts extends string, StrConsts extends string = '', Names = '', ElseIf extends Fact | 0 = 0> = {
+type LinkAll<Facts extends Fact, Boxes, Consts extends string, StrConsts extends string, Names, ElseIf extends Fact | 0, BaseExtra extends LinkExtra> = {
 	[Block in Facts as Block[0]]: Link<
 		Block[1],
 		Block[2] extends 'return' ? ReturnNothing : Block[2],
-		[
-			Boxes,
-			Consts,
-			StrConsts,
-			Block[3] extends infer SelfVar extends string ? [Boxes] extends [never] ? Names extends `${string}a${SelfVar}${string}` ? 0 : 'self' : 0 : 0,
-			ElseIf,
-		]
+		Boxes,
+		Consts,
+		Block[3] extends infer SelfVar extends string
+			? [Boxes] extends [never]
+				? Names extends `${string}a${SelfVar}${string}` ? BaseExtra : [StrConsts, 'self', ElseIf]
+				: BaseExtra
+			: BaseExtra
 	>;
 };
 
@@ -1316,8 +1306,21 @@ type FirstJumpError<T, Errors> =
 type SafeStrConsts<Names, Scope extends string> =
 	Scope extends `${string}||${`${string}+string${string}` | '_G'}` ? '' : StrConstsOf<Names>;
 
+/** Only programs with `elseif var == "lit"` chains need jump-table analysis. */
+type HasSwitchChain<T> =
+	T extends `${string}elseif¦‹${infer Rest}`
+		? Rest extends `${infer Var}›¦==¦"${string}` ? Var extends `${string}¦${string}` ? HasSwitchChain<Rest> : true : false
+		: false;
+
+type BoxesOf<Boxed> = [Boxed] extends [never] ? never : AllBoxes<Boxed>;
+
 type Linked<Blocks, Names, Scope extends string, Tokens, Errors = Extract<Blocks, AnyError>> =
-	[Errors] extends [never] ? [LinkAll<Blocks & Fact, BoxesOf<Names> | ChangingGlobals<Names>, ConstsOf<Names>, SafeStrConsts<Names, Scope>, Names, Tokens extends `${string}elseif¦${string}==¦"${string}` ? Blocks & Fact : 0>, Scope] : FirstJumpError<Tokens, Errors>;
+	[Errors] extends [never]
+		? Names extends '' ? [LinkAll<Blocks & Fact, never, '', '', '', 0, 0>, Scope]
+			: [BoxVarsOf<Names>, SafeStrConsts<Names, Scope>, HasSwitchChain<Tokens> extends true ? Blocks & Fact : 0] extends [infer BoxVars extends string, infer StrConsts extends string, infer ElseIf extends Fact | 0]
+				? [LinkAll<Blocks & Fact, BoxesOf<BoxVars | `=${BoxVars}` | ChangingGlobals<Names>>, ConstsOf<Names>, StrConsts, Names, ElseIf, [StrConsts, ElseIf] extends ['', 0] ? 0 : [StrConsts, 0, ElseIf]>, Scope]
+				: never
+		: FirstJumpError<Tokens, Errors>;
 
 /** Table stores cannot change unboxed locals, even through __newindex. */
 type Resolve<Value, Boxes> = Value extends ['kept', infer Copy, infer Variable] ? Variable extends Boxes ? Copy : Variable : Value;
@@ -1329,28 +1332,6 @@ type InlineConst<Value, Consts extends string, StrConsts extends string = ''> =
 		: Value extends `‹${string}`
 			? Consts extends `${string}${Value}${infer Constant}¦${string}` ? Constant : Value
 			: Value;
-
-/** Boxed locals are wrapped in `['box', var, 0]` at link time so unboxed reads never check for `&`. */
-type Unbox<E, Boxes> =
-	[Boxes] extends [never] ? E
-		: E extends string ? E extends Boxes ? E extends `‹${string}` ? ['box', E, 0] : E : E
-		: E extends [infer Operator, infer A, infer B, ...infer Extra]
-			? Operator extends 'pure' ? UnboxList<B, Boxes> extends infer UB ? [Operator, A, UB, ...Extra] : never
-				: Operator extends 'item' | 'box' | 'kept' ? E
-				: [Unbox<A, Boxes>, Unbox<B, Boxes>] extends [infer UA, infer UB] ? [Operator, UA, UB] : never
-			: E;
-
-type UnboxList<List, Boxes> =
-	[Boxes] extends [never] ? List
-		: List extends ['...', infer First, infer Variable] ? UnboxList<First, Boxes> extends infer UF ? ['...', UF, Variable] : never
-		: List extends [infer First, ...infer Rest]
-			? [Unbox<First, Boxes>, UnboxList<Rest, Boxes>] extends [infer UF, infer UR extends unknown[]] ? [UF, ...UR] : never
-			: List;
-
-type UnboxPairs<Pairs, Boxes> =
-	[Boxes] extends [never] ? Pairs
-		: Pairs extends [[infer K, infer V], ...infer Rest] ? [[Unbox<K, Boxes>, Unbox<V, Boxes>], ...UnboxPairs<Rest, Boxes>]
-		: Pairs;
 
 /** Devirtualizes `s:method(...)` when `s` is an immutable local string literal and `string` was not modified. */
 type DevirtStringMethod<Key, Callee, Args, StrConsts extends string> =
@@ -1420,13 +1401,13 @@ type PeelForward<List, CurConsts extends string, Boxes, Acc = []> =
 	List extends [[infer Op, infer K, infer A, infer B, infer Pos], ...infer Rest]
 		? K extends Boxes ? 0
 			: Op extends 'let' | 'if ret' | 'set'
-				? Optimize<Unbox<A, Boxes>, Boxes, CurConsts> extends infer Fast
+				? OptimizeParts<A, Boxes, CurConsts> extends infer Fast
 					? (Op extends 'let'
 						? IsIntConstant<Fast> extends true
 							? [`${K & string}${Fast & string}¦${DropConst<CurConsts, K & string>}`, Acc]
 							: [DropConst<CurConsts, K & string>, ['let', K, Fast, B, Pos, Acc]]
 						: Op extends 'if ret'
-							? [CurConsts, Fast extends 'false' | 'nil' ? Acc : ['if ret', Optimize<Unbox<K, Boxes>, Boxes, CurConsts>, Fast, B, Pos, Acc]]
+							? [CurConsts, Fast extends 'false' | 'nil' ? Acc : ['if ret', OptimizeParts<K, Boxes, CurConsts>, Fast, B, Pos, Acc]]
 							: [DropConst<CurConsts, K & string>, ['set', K, Fast, B, Pos, Acc]]
 					) extends [infer NextConsts extends string, infer NextAcc]
 						? PeelForward<Rest, NextConsts, Boxes, NextAcc>
@@ -1454,131 +1435,191 @@ type FoldLetBeforeSet<Key, Fast, Next, B, Position> =
 		: ['let', Key, Fast, Next, B, Position];
 
 /** Turns the list around, so that an instruction is `[operator, key, a, next, b, position]`. */
-type Link<Code, Next, Ctx extends LinkCtx> =
+type Link<Code, Next, Boxes, Consts extends string, Extra extends LinkExtra> =
 	Code extends [infer Operator, infer Key, infer A, infer B, infer Position, infer Before]
-		? Operator extends 'enter' ? ['enter', Key, Ctx[3], Next, B, Position]
-			: Operator extends 'peel-mark' ? Link<Before, Next, Ctx>
-			: Operator extends 'block'
-				? Link<Key, Next, Ctx> extends infer Linked ? Link<Before, Linked, Ctx> : never
-				: Operator extends 'peel'
-					? PeelForward<Key, `${LeadingConsts<Before, Ctx[0]>}${Ctx[1]}`, Ctx[0]> extends infer Folded
-						? (Folded extends 0 ? Unreverse<Key> : Folded) extends infer PeelCode
-							? Link<PeelCode, Next, Ctx> extends infer Linked ? Link<Before, Linked, Ctx> : never
+		? Operator extends 'let'
+			? Optimize<A, Boxes, Consts> extends infer Fast
+				? Key extends Boxes ? Link<Before, ['new box', Key & string, Fast, Next, 0, Position], Boxes, Consts, Extra>
+					: Next extends ['let', unknown, unknown, unknown, 0, unknown]
+						? Next extends ['let', infer K2, infer E2, infer Next2, 0, infer P2]
+							? (Next2 extends ['set', Key, ...unknown[]] ? Fast extends string ? FoldLetBeforeSet<Key, Fast, Next, B, Position> : 0 : 0) extends infer Folded
+								? Folded extends ['let2', ...unknown[]] ? Link<Before, Folded, Boxes, Consts, Extra>
+									: UsesAny<E2, Key> extends false ? Link<Before, ['let2', Key, Fast, Next2, [K2, E2, P2], Position], Boxes, Consts, Extra>
+									: Link<Before, ['let', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
+								: never
 							: never
-						: never
-					: Operator extends 'and' | 'or'
-						? [Optimize<Unbox<A, Ctx[0]>, Ctx[0], Ctx[1]>, Link<B, Next | 0, Ctx>] extends [infer FastA, infer Linked]
-							? Link<Before, [Operator, Key, FastA, Next, Linked, Position], Ctx>
-							: never
-						: LinkOne<Operator, Key, A, B, Position, Next, Ctx> extends infer LinkedNext
-							? Link<Before, LinkedNext, Ctx>
-							: never
-		: Next;
-
-type LinkOne<Operator, Key, A, B, Position, Next, Ctx extends LinkCtx> =
-	Operator extends 'index'
-		? [Unbox<Resolve<Key, Ctx[0]>, Ctx[0]>, Optimize<Unbox<Resolve<A, Ctx[0]>, Ctx[0]>, Ctx[0], Ctx[1]>, Optimize<Unbox<Resolve<B, Ctx[0]>, Ctx[0]>, Ctx[0], Ctx[1]>] extends [infer Table, infer FastA, infer FastB]
-			? Next extends ['index', infer T2, infer K2, infer Next2, infer V2, infer P2]
-				? ['index2', Table, FastA, Next2, [FastB, T2, K2, V2, P2], Position]
-				: [Operator, Table, FastA, Next, FastB, Position]
-			: never
-		: Operator extends 'if ret'
-			? [Optimize<Unbox<Key, Ctx[0]>, Ctx[0], Ctx[1]>, Optimize<Unbox<A, Ctx[0]>, Ctx[0], Ctx[1]>] extends [infer FastRet, infer FastCond]
-				? [Operator, FastRet, FastCond, Next, B, Position]
+						: Fast extends string
+							? Next extends ['set' | 'set2', Key, ...unknown[]] ? Link<Before, FoldLetBeforeSet<Key, Fast, Next, B, Position>, Boxes, Consts, Extra>
+								: Link<Before, ['let', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
+							: Link<Before, ['let', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
 				: never
-			: Operator extends 'if inc'
-				? [Optimize<Unbox<A, Ctx[0]>, Ctx[0], Ctx[1]>, Unbox<B, Ctx[0]>] extends [infer FastCond, infer FastInc]
-					? FuseInc3<Key, FastCond, FastInc, Position, Next> extends infer Fused
-						? Fused extends 0 ? [Operator, Key, FastCond, Next, FastInc, Position] : Fused
-						: never
+			: Operator extends 'set'
+				? Optimize<A, Boxes, Consts> extends infer Fast
+					? Key extends Boxes ? Link<Before, ['set box', Key & string, Fast, Next, 0, Position], Boxes, Consts, Extra>
+						: Next extends ['set', unknown, unknown, unknown, 0, unknown]
+							? Next extends ['set', infer K2, infer E2, infer Next2, 0, infer P2]
+								? Key extends K2 ? Link<Before, ['set', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
+									: UsesAny<E2, Key> extends false ? Link<Before, ['set2', Key, Fast, Next2, [K2, E2, P2], Position], Boxes, Consts, Extra> : Link<Before, ['set', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
+								: never
+							: Link<Before, ['set', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
 					: never
-				: Key extends Ctx[0]
-					? LinkBoxed<Operator, Key & string, Unbox<A, Ctx[0]>, Next, Operator extends 'call' ? UnboxList<B, Ctx[0]> : Operator extends 'table' ? UnboxPairs<B, Ctx[0]> : Unbox<B, Ctx[0]>, Position, Ctx[0]>
-					: Operator extends 'box'
-						? BoxedOnly<Key, Ctx[0]> extends infer Boxed ? Boxed extends [] ? Next : ['box', '', Boxed, Next, 0, 0] : never
-						: Operator extends 'keep' ? A extends Ctx[0] ? ['let', Key, A extends `‹${string}` ? ['box', A, 0] : A, Next, B, Position] : Next
-						: A extends ['kept', unknown, unknown] ? [Operator, Key, Unbox<Resolve<A, Ctx[0]>, Ctx[0]>, Next, Operator extends 'call' | 'tail call' ? UnboxList<B, Ctx[0]> : Unbox<B, Ctx[0]>, Position]
-						: [Operator, Ctx[4], A] extends ['if', Fact, ['==', infer Var extends `‹${string}›`, infer Lit extends `"${string}`]]
-							? Var extends Ctx[0]
-								? Optimize<Unbox<A, Ctx[0]>, Ctx[0], Ctx[1]> extends infer Fast ? SplitAnd<Key, Fast, Next, Position> : never
-								: CollectSwitch<Key & string, Var, Ctx, Lit, [Lit, Next]> extends [infer Pairs extends [string, unknown], infer Default]
-									? Default extends Key ? [Operator, Key, A, Next, B, Position]
-										: SwitchMap<Pairs> extends infer Map ? ['switch', Default, Var, 0, Map, Position] : never
+				: Operator extends 'if'
+					? Extra extends [infer StrConsts extends string, unknown, infer ElseIf extends Fact]
+						? LinkSwitch<Key, A, B, Position, Next, Boxes, Consts, ElseIf, StrConsts> extends infer LinkedNext ? Link<Before, LinkedNext, Boxes, Consts, Extra> : never
+						: Optimize<A, Boxes, Consts> extends infer Fast
+							? Fast extends ['and', unknown, unknown]
+								? SplitAnd<Key, Fast, Next, Position> extends infer Branch ? Link<Before, Branch, Boxes, Consts, Extra> : never
+								: Link<Before, [Operator, Key, Fast, Next, B, Position], Boxes, Consts, Extra>
+							: never
+					: Operator extends 'call'
+						? (Extra extends [infer StrConsts extends `${string}${string}`, unknown, unknown] ? DevirtStringMethod<Key, A, B, StrConsts> : 0) extends infer Devirt
+							? Devirt extends ['pure', unknown, unknown, 1]
+								? LinkDevirt<Key, Devirt, Position, Next, Boxes, Consts> extends infer LinkedCall ? Link<Before, LinkedCall, Boxes, Consts, Extra> : never
+								: [Unbox<A extends ['kept', unknown, unknown] ? Resolve<A, Boxes> : A, Boxes>, LinkArguments<B, Boxes, Consts>] extends [infer Callee, infer Args]
+									? Key extends Boxes
+										? Link<Before, ['call', '‹%›', Callee, Key extends `=${infer Variable}` ? ['set box', Variable, '‹%›', Next, 0, Position] : ['new box', Key & string, '‹%›', Next, 0, Position], Args, Position], Boxes, Consts, Extra>
+										: Key extends `‹%${string}`
+											? Next extends ['let' | 'let2', ...unknown[]] ? Link<Before, LinkCallTarget<Key, Callee, Args, Next, Position>, Boxes, Consts, Extra>
+												: Link<Before, [Operator, Key, Callee, Next, Args, Position], Boxes, Consts, Extra>
+											: Link<Before, [Operator, Key, Callee, Next, Args, Position], Boxes, Consts, Extra>
 									: never
-							: Operator extends 'let' | 'set' | 'if' | 'if not' | 'return' | 'loop'
-								? Optimize<Unbox<A, Ctx[0]>, Ctx[0], Ctx[1]> extends infer Fast
-									? Operator extends 'let'
-										? FoldLetBeforeSet<Key, Fast, Next, B, Position> extends infer Simplified
-											? Simplified extends ['let', Key, Fast, Next, B, Position]
-												? Next extends ['let', infer K2, infer E2, infer Next2, 0, infer P2]
-													? UsesAny<E2, Key> extends false ? ['let2', Key, Fast, Next2, [K2, E2, P2], Position] : Simplified
-													: Simplified
-												: Simplified
-											: never
-										: Operator extends 'set'
-											? Next extends ['set', infer K2, infer E2, infer Next2, 0, infer P2]
-												? Key extends K2 ? ['set', Key, Fast, Next, B, Position]
-													: UsesAny<E2, Key> extends false ? ['set2', Key, Fast, Next2, [K2, E2, P2], Position] : ['set', Key, Fast, Next, B, Position]
-												: ['set', Key, Fast, Next, B, Position]
-											: Operator extends 'if' ? SplitAnd<Key, Fast, Next, Position>
-											: Operator extends 'if not' ? SplitNotOr<Key, Fast, Next, Position>
-											: [Operator, Key, Fast, Next, B, Position]
-									: never
-								: Operator extends 'for'
-									? A extends [infer From, infer To, infer By]
-										? [InlineConst<Optimize<Unbox<From, Ctx[0]>, Ctx[0], Ctx[1]>, Ctx[1], Ctx[2]>, InlineConst<Optimize<Unbox<To, Ctx[0]>, Ctx[0], Ctx[1]>, Ctx[1], Ctx[2]>] extends [infer FastFrom, infer FastTo]
-											? By extends '1'
-												? FixedRange<FastFrom, FastTo> extends true
-													? ['range', `${Key & string}${FastFrom & string}¦${FastTo & string}¦`, 0, Next, 0, Position]
-													: [Operator, Key, [FastFrom, FastTo, By], Next, B, Position]
-												: [Operator, Key, [FastFrom, FastTo, By], Next, B, Position]
+							: never
+						: Operator extends 'index'
+							? [
+								Unbox<Key extends ['kept', unknown, unknown] ? Resolve<Key, Boxes> : Key, Boxes>,
+								Optimize<A extends ['kept', unknown, unknown] ? Resolve<A, Boxes> : A, Boxes, Consts>,
+								Optimize<B extends ['kept', unknown, unknown] ? Resolve<B, Boxes> : B, Boxes, Consts>,
+							] extends [infer Table, infer FastA, infer FastB]
+								? Next extends ['index', ...unknown[]]
+									? Next extends ['index', infer T2, infer K2, infer Next2, infer V2, infer P2]
+										? Link<Before, ['index2', Table, FastA, Next2, [FastB, T2, K2, V2, P2], Position], Boxes, Consts, Extra>
+										: never
+									: Link<Before, [Operator, Table, FastA, Next, FastB, Position], Boxes, Consts, Extra>
+								: never
+							: Operator extends 'return' | 'loop'
+								? Optimize<A, Boxes, Consts> extends infer Fast ? Link<Before, [Operator, Key, Fast, Next, B, Position], Boxes, Consts, Extra> : never
+								: Operator extends 'if ret'
+									? Optimize<Key, Boxes, Consts> extends infer FastRet
+										? Optimize<A, Boxes, Consts> extends infer FastCond
+											? Link<Before, [Operator, FastRet, FastCond, Next, B, Position], Boxes, Consts, Extra>
 											: never
 										: never
-									: Operator extends 'call'
-										? DevirtStringMethod<Key, A, B, Ctx[2]> extends infer Fast
-											? Fast extends ['pure', unknown, unknown, 1]
-												? Optimize<Unbox<Fast, Ctx[0]>, Ctx[0], Ctx[1]> extends infer PureExpr
-													? Key extends `‹%${string}`
-														? Next extends ['set', infer Target, ['..', infer Left, Key], infer AfterNext, 0, infer Pos2]
-															? ['set', Target, ['..', Left, PureExpr], AfterNext, 0, Pos2]
-															: ['let', Key, PureExpr, Next, 0, Position]
-														: [Key extends `=${string}` ? 'set' : 'let', Key extends `=${infer V}` ? V : Key extends '' ? '‹%›' : Key, PureExpr, Next, 0, Position]
-													: never
-												: [Unbox<A, Ctx[0]>, OptimizeArgs<UnboxList<B, Ctx[0]>, Ctx[0], Ctx[1]>] extends [infer Callee, infer Args]
-													? Key extends `‹%${string}`
-														? LinkCallTarget<Key, Callee, Args, Next, Position>
-														: [Operator, Key, Callee, Next, Args, Position]
-													: never
+									: Operator extends 'if not'
+										? Optimize<A, Boxes, Consts> extends infer Fast
+											? Fast extends ['or', unknown, unknown]
+												? SplitNotOr<Key, Fast, Next, Position> extends infer Branch ? Link<Before, Branch, Boxes, Consts, Extra> : never
+												: Link<Before, [Operator, Key, Fast, Next, B, Position], Boxes, Consts, Extra>
 											: never
-										: Operator extends 'tail call'
-											? [Unbox<A, Ctx[0]>, OptimizeArgs<UnboxList<B, Ctx[0]>, Ctx[0], Ctx[1]>] extends [infer Callee, infer Args] ? [Operator, Key, Callee, Next, Args, Position] : never
-											: Operator extends 'returns' | 'for by' | 'in'
-												? UnboxList<A, Ctx[0]> extends infer ListA ? [Operator, Key, ListA, Next, B, Position] : never
-												: Operator extends 'table'
-													? [UnboxList<A, Ctx[0]>, UnboxPairs<B, Ctx[0]>] extends [infer ListA, infer PairsB] ? [Operator, Key, ListA, Next, PairsB, Position] : never
-													: Operator extends 'append'
-														? [Unbox<Key, Ctx[0]>, Unbox<A, Ctx[0]>] extends [infer Table, infer Val] ? [Operator, Table, Val, Next, B, Position] : never
-														: Operator extends 'global' | 'undefined' | 'merge' | 'raise'
-															? Unbox<A, Ctx[0]> extends infer Val ? [Operator, Key, Val, Next, B, Position] : never
-															: Operator extends 'to close'
-																? Unbox<B, Ctx[0]> extends infer Val ? [Operator, Key, A, Next, Val, Position] : never
-																: [Operator, Key, A, Next, B, Position];
+										: Operator extends 'next' | 'next by' | 'end' | 'mark' | 'range' | 'close'
+											? Link<Before, [Operator, Key, A, Next, B, Position], Boxes, Consts, Extra>
+											: Operator extends 'increment'
+												? Key extends Boxes
+													? Optimize<A, Boxes, Consts> extends infer Fast ? Link<Before, ['set box', Key & string, Fast, Next, 0, Position], Boxes, Consts, Extra> : never
+													: Link<Before, [Operator, Key, A, Next, B, Position], Boxes, Consts, Extra>
+												: Operator extends 'function'
+													? Key extends Boxes
+														? LinkBoxed<Operator, Key & string, A, Next, B, Position, Boxes> extends infer LinkedNext ? Link<Before, LinkedNext, Boxes, Consts, Extra> : never
+														: Link<Before, [Operator, Key, A, Next, B, Position], Boxes, Consts, Extra>
+													: Operator extends 'table'
+														? Key extends Boxes
+															? LinkBoxed<Operator, Key & string, A, Next, UnboxPairs<B, Boxes>, Position, Boxes> extends infer LinkedNext ? Link<Before, LinkedNext, Boxes, Consts, Extra> : never
+															: [UnboxList<A, Boxes>, UnboxPairs<B, Boxes>] extends [infer ListA, infer PairsB]
+																? Link<Before, [Operator, Key, ListA, Next, PairsB, Position], Boxes, Consts, Extra>
+																: never
+														: Operator extends 'enter' ? ['enter', Key, Extra extends [unknown, infer SelfTag, unknown] ? SelfTag : 0, Next, B, Position]
+														: Operator extends 'block'
+															? Link<Key, Next, Boxes, Consts, Extra> extends infer Linked ? Link<Before, Linked, Boxes, Consts, Extra> : never
+															: Operator extends 'and' | 'or'
+																? Optimize<A, Boxes, Consts> extends infer FastA
+																	? Link<B, Next | 0, Boxes, Consts, Extra> extends infer Linked
+																		? Link<Before, [Operator, Key, FastA, Next, Linked, Position], Boxes, Consts, Extra>
+																		: never
+																	: never
+																: Operator extends 'peel-mark' ? Link<Before, Next, Boxes, Consts, Extra>
+																: Operator extends 'peel'
+																	? PeelForward<Key, `${LeadingConsts<Before, Boxes>}${Consts}`, Boxes> extends infer Folded
+																		? (Folded extends 0 ? Unreverse<Key> : Folded) extends infer PeelCode
+																			? Link<PeelCode, Next, Boxes, Consts, Extra> extends infer Linked ? Link<Before, Linked, Boxes, Consts, Extra> : never
+																			: never
+																		: never
+																	: LinkRare<Operator, Key, A, B, Position, Next, Boxes, Consts, Extra> extends infer LinkedNext
+																		? Link<Before, LinkedNext, Boxes, Consts, Extra>
+																		: never
+		: Next;
 
+type LinkDevirt<Key, Fast, Position, Next, Boxes, Consts extends string> =
+	Optimize<Fast, Boxes, Consts> extends infer PureExpr
+		? Key extends Boxes
+			? LinkBoxed<'let', Key extends `=${infer V}` ? V : Key & string, PureExpr, Next, 0, Position, Boxes>
+			: Key extends `‹%${string}`
+				? Next extends ['set', infer Target, ['..', infer Left, Key], infer AfterNext, 0, infer Pos2]
+					? ['set', Target, ['..', Left, PureExpr], AfterNext, 0, Pos2]
+					: ['let', Key, PureExpr, Next, 0, Position]
+				: [Key extends `=${string}` ? 'set' : 'let', Key extends `=${infer V}` ? V : Key extends '' ? '‹%›' : Key, PureExpr, Next, 0, Position]
+		: never;
+
+type LinkSwitch<Key, A, B, Position, Next, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string> =
+	A extends ['==', infer Var extends `‹${string}›`, infer Lit extends `"${string}`]
+		? Var extends Boxes
+			? Optimize<A, Boxes, Consts> extends infer Fast ? Fast extends ['and', unknown, unknown] ? SplitAnd<Key, Fast, Next, Position> : ['if', Key, Fast, Next, B, Position] : never
+			: CollectSwitch<Key & string, Var, Boxes, Consts, ElseIf, StrConsts, Lit, [Lit, Next]> extends [infer Pairs extends [string, unknown], infer Default]
+				? Default extends Key ? ['if', Key, A, Next, B, Position]
+					: SwitchMap<Pairs> extends infer Map ? ['switch', Default, Var, 0, Map, Position] : never
+				: never
+		: Optimize<A, Boxes, Consts> extends infer Fast
+			? Fast extends ['and', unknown, unknown] ? SplitAnd<Key, Fast, Next, Position> : ['if', Key, Fast, Next, B, Position]
+			: never;
+
+type LinkRare<Operator, Key, A, B, Position, Next, Boxes, Consts extends string, Extra extends LinkExtra> =
+	Operator extends 'if inc'
+		? [Optimize<A, Boxes, Consts>, Unbox<B, Boxes>] extends [infer FastCond, infer FastInc]
+			? FuseInc3<Key, FastCond, FastInc, Position, Next> extends infer Fused
+				? Fused extends 0 ? [Operator, Key, FastCond, Next, FastInc, Position] : Fused
+				: never
+			: never
+		: Operator extends 'for'
+			? A extends [infer From, infer To, infer By]
+				? [InlineConst<Optimize<From, Boxes, Consts>, Consts, Extra extends [infer S extends string, unknown, unknown] ? S : ''>, InlineConst<Optimize<To, Boxes, Consts>, Consts, Extra extends [infer S extends string, unknown, unknown] ? S : ''>] extends [infer FastFrom, infer FastTo]
+					? By extends '1'
+						? FixedRange<FastFrom, FastTo> extends true
+							? ['range', `${Key & string}${FastFrom & string}¦${FastTo & string}¦`, 0, Next, 0, Position]
+							: [Operator, Key, [FastFrom, FastTo, By], Next, B, Position]
+						: [Operator, Key, [FastFrom, FastTo, By], Next, B, Position]
+					: never
+				: never
+			: Operator extends 'box'
+				? BoxedOnly<Key, Boxes> extends infer Boxed ? Boxed extends [] ? Next : ['box', '', Boxed, Next, 0, 0] : never
+				: Operator extends 'keep' ? A extends Boxes ? ['let', Key, A extends `‹${string}` ? ['box', A, 0] : A, Next, B, Position] : Next
+				: Operator extends 'tail call'
+					? [Unbox<Resolve<A, Boxes>, Boxes>, LinkArguments<B, Boxes, Consts>] extends [infer Callee, infer Args] ? [Operator, Key, Callee, Next, Args, Position] : never
+					: Operator extends 'returns' | 'for by' | 'in'
+						? UnboxList<A, Boxes> extends infer ListA ? [Operator, Key, ListA, Next, B, Position] : never
+						: Operator extends 'append'
+							? [Unbox<Key, Boxes>, Unbox<A, Boxes>] extends [infer Table, infer Val] ? [Operator, Table, Val, Next, B, Position] : never
+							: Operator extends 'global' | 'undefined' | 'merge' | 'raise'
+								? Unbox<A, Boxes> extends infer Val ? [Operator, Key, Val, Next, B, Position] : never
+								: Operator extends 'to close'
+									? Unbox<B, Boxes> extends infer Val ? [Operator, Key, A, Next, Val, Position] : never
+									: [Operator, Key, A, Next, B, Position];
+
+/** Stores the result of a call in the variable that it is for right away, when all that comes next is copying it there. */
 type LinkCallTarget<Key, Callee, Args, Next, Position> =
-	Key extends `‹%${string}`
-		? Next extends ['let', infer K2, Key, infer Next2, 0, unknown]
-			? ['call', K2, Callee, Next2, Args, Position]
-			: Next extends ['let2', infer K2, Key, infer Next2, [infer K3, infer E3, infer P3], unknown]
-				? UsesAny<E3, Key | K2> extends false
-					? ['call', K2, Callee, ['let', K3, E3, Next2, 0, P3], Args, Position]
-					: ['call', Key, Callee, Next, Args, Position]
+	Next extends ['let', infer K2, Key, infer Next2, 0, unknown] ? ['call', K2, Callee, Next2, Args, Position]
+		: Next extends ['let2', infer K2, Key, infer Next2, [infer K3, infer E3, infer P3], unknown]
+			? UsesAny<E3, Key | K2> extends false
+				? ['call', K2, Callee, ['let', K3, E3, Next2, 0, P3], Args, Position]
 				: ['call', Key, Callee, Next, Args, Position]
-		: ['call', Key, Callee, Next, Args, Position];
+			: ['call', Key, Callee, Next, Args, Position];
 
-type OptimizeArgs<List, Boxes, Consts extends string> =
-	Consts extends '' ? List
-		: List extends ['...', unknown, unknown] ? List
-		: { [Position in keyof List]: Optimize<List[Position], Boxes, Consts> };
+type LinkArguments<List, Boxes, Consts extends string> =
+	UnboxList<List, Boxes> extends infer Unboxed
+		? Consts extends '' ? Unboxed
+			: Unboxed extends HasConstant ? Unboxed extends ['...', unknown, unknown] ? Unboxed : OptimizeEach<Unboxed, Boxes, Consts>
+			: Unboxed
+		: never;
+
+type OptimizeEach<List, Boxes, Consts extends string, Done extends unknown[] = []> =
+	List extends [infer First, ...infer Rest] ? Optimize<First, Boxes, Consts> extends infer Fast ? OptimizeEach<Rest, Boxes, Consts, [...Done, Fast]> : never : Done;
 
 type BoxedOnly<Variables, Boxes, Result extends unknown[] = []> =
 	Variables extends [infer Variable, ...infer Rest] ? BoxedOnly<Rest, Boxes, Variable extends Boxes ? [...Result, Variable] : Result> : Result;
@@ -1589,7 +1630,7 @@ type LinkBoxed<Operator, Key extends string, A, Next, B, Position, Boxes> =
 		: Operator extends 'set' | 'increment' ? ['set box', Key, A, Next, 0, Position]
 		: Operator extends 'function' ? ['new box', Key, 'nil', ['function', '‹%›', A, ['set box', Key, '‹%›', Next, 0, Position], 0, Position], 0, Position]
 		: Operator extends 'call' | 'table'
-			? [Operator, '‹%›', A extends ['kept', infer Kept, unknown] ? Kept : Operator extends 'table' ? UnboxList<A, Boxes> : A, Key extends `=${infer Variable}` ? ['set box', Variable, '‹%›', Next, 0, Position] : ['new box', Key, '‹%›', Next, 0, Position], B, Position]
+			? [Operator, '‹%›', Operator extends 'table' ? UnboxList<A, Boxes> : Resolve<A, Boxes>, Key extends `=${infer Variable}` ? ['set box', Variable, '‹%›', Next, 0, Position] : ['new box', Key, '‹%›', Next, 0, Position], B, Position]
 			: [Operator, Key, A, Next, B, Position];
 
 /** Builtins that the program replaces are ordinary globals. */

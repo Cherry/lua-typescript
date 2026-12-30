@@ -88,6 +88,20 @@ function grid(value: (left: number, right: number) => string | undefined, size =
 	return `{\n\t[key: string]: { [key: string]: string };\n${digits.slice(0, size).map((digit, left) => `\t'${digit}': ${row(right => value(left, right))};`).join('\n')}\n}`;
 }
 
+/** One string for each second digit, with `|first:result` cells, because every program has to load every property. */
+function lines(value: (left: number, right: number) => string | undefined): string {
+	return row((right) => {
+		let cells = '';
+		for (const [left, digit] of digits.entries()) {
+			const result = value(left, right);
+			if (result !== undefined) {
+				cells += `|${digit}:${result}`;
+			}
+		}
+		return cells === '' ? undefined : `${cells}|`;
+	});
+}
+
 const divide = (left: number, right: number): string => `${encode(Math.floor(left / right))}${encode(left % right)}`;
 
 /** Bytes that are not ASCII are braille characters, which are 256 in a row and have no uppercase or lowercase. */
@@ -199,18 +213,18 @@ export type ToHexadecimal = ${record([...'0123456789abcdef'].map((char, index) =
 
 export type FromHexadecimal = ${record([...'0123456789abcdef'].map((char, index) => [char, encode(index)]))};
 
-export type Sum = ${grid((left, right) => encode(left + right))};
+export type Sum = ${lines((left, right) => encode(left + right))};
 
-/** Signed difference of two single digits. */
-export type Difference = ${grid((left, right) => (left < right ? `-${encode(right - left)}` : encode(left - right)))};
+/** What is left of a digit, by what is taken away from it. */
+export type Difference = ${lines((left, right) => (left < right ? `-${encode(right - left)}` : encode(left - right)))};
 
-export type Product = ${grid((left, right) => encode(left * right))};
+export type Product = ${lines((left, right) => encode(left * right))};
 
-/** The quotient and the remainder of two single digits. */
-export type Division = ${grid((left, right) => (right === 0 ? undefined : divide(left, right)))};
+/** The quotient and the remainder of a digit, by what it is divided by. */
+export type Division = ${lines((left, right) => (right === 0 ? undefined : divide(left, right)))};
 
 /** The same for a hundred times the first, only when it is lower. */
-export type DivisionOfHundreds = ${grid((left, right) => (left === 0 || left >= right ? undefined : divide(left * 100, right)))};
+export type DivisionOfHundreds = ${lines((left, right) => (left === 0 || left >= right ? undefined : divide(left * 100, right)))};
 
 /** Only for digits in base 16. */
 export type BitAnd = ${grid((left, right) => (right < 16 ? encode(left & right) : undefined), 16)};

@@ -44,15 +44,14 @@ type NotStored = 'nil' | `!${string}`;
 
 /** The heap after `Table[Key] = Value`, or an error. */
 export type SetIndex<Heap extends string, Table extends string, Key extends string, Value extends string> =
-	Heap extends `${string}⟨${Table}.${Key}⟩${string}`
-		? Heap extends `${infer Before}⟨${Table}.${Key}⟩${string}⟨${infer After}`
-			? Value extends NotStored
-				? Value extends 'nil' ? Remove<`${Before}⟨${Table}!${Key}⟩⟨${After}`, Table, Key> : Value
-				: `${Before}⟨${Table}.${Key}⟩${Value}⟨${After}`
-			: never
+	Heap extends `${infer Before}⟨${Table}.${Key}⟩${string}⟨${infer After}`
+		? Value extends NotStored
+			? Value extends 'nil' ? Remove<`${Before}⟨${Table}!${Key}⟩⟨${After}`, Table, Key> : Value
+			: `${Before}⟨${Table}.${Key}⟩${Value}⟨${After}`
 		: Value extends `!${string}` ? Value
-		: Table extends `{${infer Id}`
-			? Heap extends `${string}⟨{${Id}^⟩${string}` ? HasNewIndex<Heap, Table> extends true ? NewIndex<Heap, Table, Key, Value> : Insert<Heap, Table, Key, Value>
+		: Table extends `{${string}`
+			? Heap extends `${string}^⟩${string}`
+				? HasNewIndex<Heap, Table> extends true ? NewIndex<Heap, Table, Key, Value> : Insert<Heap, Table, Key, Value>
 				: Insert<Heap, Table, Key, Value>
 			: NotATable<Table>;
 
@@ -104,8 +103,6 @@ export type SetKeys<Heap, Table extends string, Pairs, Variables, Before, Values
 			: never
 		: Heap;
 
-type NonSequenceKey = `${'"' | '-' | '{' | '(' | ':' | '@' | '$'}${string}` | 'true' | 'false' | '0';
-
 /** Adds a key that is not there, unless the value is `nil`. */
 type Insert<Heap extends string, Table extends string, Key extends string, Value extends string> =
 	Key extends UnusualKey
@@ -114,7 +111,7 @@ type Insert<Heap extends string, Table extends string, Key extends string, Value
 			: Key extends `!${string}` ? Key
 			: ToKey<Key> extends infer Same extends string ? Same extends Key ? Value extends 'nil' ? Heap : Place<Heap, Table, Key, Value> : SetRaw<Heap, Table, Same, Value> : never
 		: Value extends 'nil' ? Heap
-		: Key extends NonSequenceKey ? Place<Heap, Table, Key, Value>
+		: Key extends `"${string}` ? Place<Heap, Table, Key, Value>
 		: Heap extends `${infer Before}⟨${Table}#⟩${infer Count}⟨${infer After}`
 			? Increment<Count> extends Key
 				? Place<`⟨${After}`, Table, Key, Value> extends infer Rest extends string
@@ -124,7 +121,7 @@ type Insert<Heap extends string, Table extends string, Key extends string, Value
 							: `${Before}⟨${Table}#⟩${Key}${Rest}`
 						: never
 					: never
-				: `${Before}⟨${Table}#⟩${Count}${Place<`⟨${After}`, Table, Key, Value>}`
+				: Place<Heap, Table, Key, Value>
 			: never;
 
 type HasNewIndex<Heap, Table extends string> =
@@ -132,11 +129,12 @@ type HasNewIndex<Heap, Table extends string> =
 		? Heap extends `${string}⟨${Metatable}."__newindex⟩${string}` ? true : false
 		: false;
 
+/** Only removed cells are empty, and looking for any of them first costs less than looking for this one. */
 type Place<Cells extends string, Table extends string, Key extends string, Value extends string> =
-	Cells extends `${string}⟨${Table}!${Key}⟩⟨${string}`
+	Cells extends `${string}⟩⟨${string}`
 		? Cells extends `${infer Before}⟨${Table}!${Key}⟩⟨${infer After}`
 			? `${Before}⟨${Table}.${Key}⟩${Value}⟨${After}`
-			: never
+			: `${Cells}${Table}.${Key}⟩${Value}⟨`
 		: `${Cells}${Table}.${Key}⟩${Value}⟨`;
 
 /** The length is at least `Count` now, or more when the keys after it were already there. */
