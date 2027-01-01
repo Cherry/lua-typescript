@@ -506,5 +506,21 @@ export type ModuloLong<A, B> =
 			? B extends '0' ? '!attempt to perform \'n%0\''
 				: A extends Digit ? A
 				: A extends `-${string}` ? Last<DivideBoth<A, B>>
-				: Last<DivideByDigit<A, B>>
+				: Remainder<A, B>
 			: Last<DivideBoth<A, B>>;
+
+/** The remainder of a natural number by one digit. Most numbers have two digits at most, which need no quotient. */
+type Remainder<A, B extends string> =
+	A extends `${infer Low}${infer High}`
+		? B extends 'A' ? LowTen[Low]
+			: Division[B] extends `${string}|${High}:${string}${infer Carry}|${string}` ? RemainderOfTwo<DivisionOfHundreds[B], Carry, Low, B>
+			: Last<DivideByDigit<A, B>>
+		: never;
+
+type RemainderOfTwo<Hundreds, Carry extends string, Low extends string, B extends string> =
+	Carry extends '0' ? Division[B] extends `${string}|${Low}:${string}${infer Left}|${string}` ? Left : never
+		: Hundreds extends `${string}|${Carry}:${string}${infer Left}|${string}`
+			? Sum[Low] extends `${string}|${Left}:${infer Digit}|${string}`
+				? Division[B] extends `${string}|${Digit}:${string}${infer Rest}|${string}` ? Rest : Last<DivideByDigit<Digit, B>>
+				: never
+			: never;

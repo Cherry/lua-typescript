@@ -131,7 +131,7 @@ type Valued = 'if' | 'if ret' | 'if not' | 'return' | 'if inc3t' | 'if inc' | 's
 
 /**
  * Runs an instruction and goes on with the next. The cost of taking a true branch doubles with each that is around it, so
- * these are at most three deep and the rest goes on in another type. That is a tail call too: a unit of fuel is for two.
+ * these are at most four deep and the rest goes on in another type. That is a tail call too: a unit of fuel is for two.
  */
 type Step<Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	F extends Empty ? Machine<Code, Variables, Heap, Calls, W>
@@ -145,44 +145,59 @@ type Step<Code extends Instruction, Variables extends string, Heap extends strin
 				? Evaluate<Code[2], Variables, Heap> extends infer Value extends string
 					? Value extends `!${string}` ? Failed<Value, Code, Variables, Heap, Calls, W> : Step<Code[3], `${Code[1]}${Value}¦${Variables}`, Heap, Calls, W, F['n']>
 					: never
-				: Code[0] extends Valued ? StepValue<Code[0], Evaluate<Code[2], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-				: Code[0] extends 'let2' | 'set2' ? StepTwo<Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4][1], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-				: Code[0] extends 'next'
-					? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer Outer}`
-						? Count extends Limit ? Step<W[0][Code[3]], Outer, Heap, Calls, W, F['n']>
-							: Step<W[0][Code[2]], `${Code[1]}${AddOne<Count> & string}¦${Limit}¦${Outer}`, Heap, Calls, W, F['n']>
+				: Code[0] extends Valued
+					? Evaluate<Code[2], Variables, Heap> extends infer Value extends string
+						? Value extends `!${string}` ? Failed<Value, Unfused<Code[0], Code>, Variables, Heap, Calls, W>
+							: Code[0] extends 'if' ? Value extends Falsy ? Step<W[0][Code[1]], Variables, Heap, Calls, W, F['n']> : Step<Code[3], Variables, Heap, Calls, W, F['n']>
+							: Code[0] extends 'return' ? ReturnValue<Value, Heap, Calls, W, F['n']['n']>
+							: Code[0] extends 'loop'
+								? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F['n']>
+								// everything in front of the mark was made in the loop, and the next time around makes its own
+									: Variables extends `${string}${Code[1]}¦${infer Outer}` ? Step<W[0][Code[4]], `${Code[1]}¦${Outer}`, Heap, Calls, W, F['n']> : never
+								: Code[0] extends 'if not' ? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F['n']> : Step<W[0][Code[1]], Variables, Heap, Calls, W, F['n']>
+								: Code[0] extends 'if ret' ? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F['n']> : Step<['return', '', Code[1], 0, 0, Code[5]], Variables, Heap, Calls, W, F['n']>
+								: Code[0] extends 'if inc'
+									? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F['n']>
+									// the same as the one that only increments, apart from the error when it cannot
+										: StepIncrement<['increment', Code[1], Code[4], Code[3], 0, Code[5]], Variables, Heap, Calls, W, F['n']['n']>
+									: Code[0] extends 'if inc3t' ? StepInc3<Inc3Delta<Value, Code[4][0], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']['n']>
+									: Code[4][Value] extends infer Target extends Instruction ? Step<Target, Variables, Heap, Calls, W, F['n']>
+									: Step<W[0][Code[1]], Variables, Heap, Calls, W, F['n']>
 						: never
-					: Code extends string ? Step<W[0][Code], Variables, Heap, Calls, W, F['n']>
 					: Code[0] extends 'call' ? StepCall<Evaluate<Code[2], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']['n']>
-					: Code[0] extends 'increment' ? StepIncrement<Code, Variables, Heap, Calls, W, F['n']>
-					: Code[0] extends 'index' ? Stored<SetIndexTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']>
-					: Code[0] extends 'append' ? Stored<AppendTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']>
-					: Code[0] extends 'index2'
-						? StepStore2<SetIndexTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4][0], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']['n']>
-						: Code[0] extends 'global' ? Stored<StoreGlobal<Heap, Code[1], Evaluate<Code[2], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']>
-						: Code[0] extends 'set box' ? Stored<Store<Heap, Read<Variables, Code[1]>, Evaluate<Code[2], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']>
-						: Code[0] extends 'each' ? Each<Code, Variables, Heap, Calls, W, F['n']['n']>
-						: Code[0] extends 'mark' ? Step<Code[3], `${Code[1]}¦${Variables}`, Heap, Calls, W, F['n']>
-						: Code[0] extends 'range' ? Step<W[0][Code[3]], `${Code[1]}${Variables}`, Heap, Calls, W, F['n']>
-						: StepOther<Code[0], Code, Variables, Heap, Calls, W, F['n']['n']>;
-
-type StepValue<Operator, Value, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
-	Value extends `!${string}` ? Failed<Value, Unfused<Operator, Code>, Variables, Heap, Calls, W>
-		: Operator extends 'if' ? Value extends Falsy ? Step<W[0][Code[1]], Variables, Heap, Calls, W, F> : Step<Code[3], Variables, Heap, Calls, W, F>
-		: Operator extends 'return' ? ReturnValue<Value & string, Heap, Calls, W, F['n']>
-		: Operator extends 'loop'
-			? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F>
-				// everything in front of the mark was made in the loop, and the next time around makes its own
-				: Variables extends `${string}${Code[1]}¦${infer Outer}` ? Step<W[0][Code[4]], `${Code[1]}¦${Outer}`, Heap, Calls, W, F> : never
-			: Operator extends 'if not' ? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F> : Step<W[0][Code[1]], Variables, Heap, Calls, W, F>
-			: Operator extends 'if ret' ? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F> : Step<['return', '', Code[1], 0, 0, Code[5]], Variables, Heap, Calls, W, F>
-			: Operator extends 'if inc'
-				? Value extends Falsy ? Step<Code[3], Variables, Heap, Calls, W, F>
-					// the same as the one that only increments, apart from the error when it cannot
-					: StepIncrement<['increment', Code[1], Code[4], Code[3], 0, Code[5]], Variables, Heap, Calls, W, F['n']>
-				: Operator extends 'if inc3t' ? StepInc3<Inc3Delta<Value & string, Code[4][0], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-				: Code[4][Value & string] extends infer Target extends Instruction ? Step<Target, Variables, Heap, Calls, W, F>
-				: Step<W[0][Code[1]], Variables, Heap, Calls, W, F>;
+					: Code[0] extends 'let2' | 'set2' ? StepTwo<Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4][1], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
+					: Code[0] extends 'next'
+						? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer Outer}`
+							? Count extends Limit ? Step<W[0][Code[3]], Outer, Heap, Calls, W, F['n']>
+								: Step<W[0][Code[2]], `${Code[1]}${AddOne<Count> & string}¦${Limit}¦${Outer}`, Heap, Calls, W, F['n']>
+							: never
+						: Code extends string ? Step<W[0][Code], Variables, Heap, Calls, W, F['n']>
+						: Code[0] extends 'index'
+							? SetIndexTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4], Variables, Heap>> extends infer Changed extends string
+								? Changed extends `!${string}` ? Failed<Changed, Code, Variables, Heap, Calls, W> : Step<Code[3], Variables, Changed, Calls, W, F['n']>
+								: never
+							: Code[0] extends 'increment' ? StepIncrement<Code, Variables, Heap, Calls, W, F['n']>
+							: Code[0] extends 'next by'
+								? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer By}¦${infer Outer}`
+									? StepBy<AddNumbers<Count, By>, Limit, By, Outer, Code, Heap, Calls, W, F['n']> : never
+								: Code[0] extends 'append'
+									? AppendTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>> extends infer Changed extends string
+										? Changed extends `!${string}` ? Failed<Changed, Code, Variables, Heap, Calls, W> : Step<Code[3], Variables, Changed, Calls, W, F['n']>
+										: never
+									: Code[0] extends 'index2'
+										? StepStore2<SetIndexTo<Heap, Evaluate<Code[1], Variables, Heap>, Evaluate<Code[2], Variables, Heap>, Evaluate<Code[4][0], Variables, Heap>>, Code, Variables, Heap, Calls, W, F['n']['n']>
+										: Code[0] extends 'global'
+											? StoreGlobal<Heap, Code[1], Evaluate<Code[2], Variables, Heap>> extends infer Changed extends string
+												? Changed extends `!${string}` ? Failed<Changed, Code, Variables, Heap, Calls, W> : Step<Code[3], Variables, Changed, Calls, W, F['n']>
+												: never
+											: Code[0] extends 'set box'
+												? Store<Heap, Read<Variables, Code[1]>, Evaluate<Code[2], Variables, Heap>> extends infer Changed extends string
+													? Changed extends `!${string}` ? Failed<Changed, Code, Variables, Heap, Calls, W> : Step<Code[3], Variables, Changed, Calls, W, F['n']>
+													: never
+												: Code[0] extends 'each' ? Each<Code, Variables, Heap, Calls, W, F['n']['n']>
+												: Code[0] extends 'mark' ? Step<Code[3], `${Code[1]}¦${Variables}`, Heap, Calls, W, F['n']>
+												: Code[0] extends 'range' ? Step<W[0][Code[3]], `${Code[1]}${Variables}`, Heap, Calls, W, F['n']>
+												: StepOther<Code[0], Code, Variables, Heap, Calls, W, F['n']['n']>;
 
 /** The instructions that two of them were made into one for, when the first part of it fails. */
 type Unfused<Operator, Code extends Instruction> =
@@ -215,10 +230,6 @@ type StepIncrement<Code extends Instruction, Variables extends string, Heap exte
 			: Step<Code[3], `${Before}${Code[1]}${NextDigit[Count]}¦${After}`, Heap, Calls, W, F>
 		: never;
 
-/** Goes on with the heap after an instruction changed it, or the error that it gave instead. */
-type Stored<Changed, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
-	Changed extends `!${string}` ? Failed<Changed, Code, Variables, Heap, Calls, W> : Step<Code[3], Variables, Changed & string, Calls, W, F>;
-
 type StepStore2<Heap1, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Heap1 extends `!${string}` ? Failed<Heap1, ['index', Code[1], Code[2], ['index', Code[4][1], Code[4][2], Code[3], Code[4][3], Code[4][4]], Code[4][0], Code[5]], Variables, Heap, Calls, W>
 		: StepStored2<SetIndexTo<Heap1 & string, Evaluate<Code[4][1], Variables, Heap1>, Evaluate<Code[4][2], Variables, Heap1>, Evaluate<Code[4][3], Variables, Heap1>>, Heap1, Code, Variables, Calls, W, F>;
@@ -229,11 +240,13 @@ type StepStored2<Changed, Heap1, Code extends Instruction, Variables extends str
 type StepCall<Callee, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Heap extends `${string}⟨${Callee & string}⟩#${infer Label}@${infer Captured}⟨${string}`
 		? StepInto<W[0][Label], Callee, Label, Captured, Code, Variables, Heap, Calls, W, F>
-		: Callee extends `:${infer Name extends QuickName}` ? StepQuick<Pure<Name, EvaluateList<Code[4], Variables, Heap>, Name extends HeapPure ? Heap : ''>, Code, Variables, Heap, Calls, W, F>
-		: Callee extends ':print' ? StepPrint<Code[4], Code, Variables, Heap, Calls, W, F>
-		: Callee extends `!${string}` ? Failed<Callee, Code, Variables, Heap, Calls, W>
-		: Inserted<Callee, Code[4], Variables, Heap> extends infer Changed extends `${string}⟨` ? StepWith<Code[3], Deliver<Code[1], [], Variables>, Changed, Calls, W, F>
-		: EnterCall<Callee, EvaluateList<Code[4], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>;
+		: Callee extends ':print'
+			? Code[4]['length'] extends 1 ? StepPrinted<Evaluate<Code[4][0], Variables, Heap>, Code, Variables, Heap, Calls, W, F>
+				: EnterCall<Callee, EvaluateList<Code[4], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
+			: Callee extends `:${infer Name extends QuickName}` ? StepQuick<Pure<Name, EvaluateList<Code[4], Variables, Heap>, Name extends HeapPure ? Heap : ''>, Code, Variables, Heap, Calls, W, F>
+			: Callee extends `!${string}` ? Failed<Callee, Code, Variables, Heap, Calls, W>
+			: Inserted<Callee, Code[4], Variables, Heap> extends infer Changed extends `${string}⟨` ? StepWith<Code[3], Deliver<Code[1], [], Variables>, Changed, Calls, W, F>
+			: EnterCall<Callee, EvaluateList<Code[4], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>;
 
 /** Goes into a function of the program. One that only calls itself can run alone, with nothing but its own cell on the heap. */
 type StepInto<Start extends CallInstruction, Callee, Label extends string, Captured extends string, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
@@ -244,14 +257,12 @@ type StepInto<Start extends CallInstruction, Callee, Label extends string, Captu
 type StepBody<Body extends Instruction, Inner, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Inner extends `${string}›!${string}` ? Failed<Inner, Code, Variables, Heap, Calls, W> : Step<Body, Inner & string, Heap, [Code, Variables, Calls], W, F>;
 
+/** When the function could not finish by itself, goes into it like any other. */
 type StepAlone<Start extends CallInstruction, Inner, Cell extends string, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Inner extends `${string}›!${string}` ? Failed<Inner, Code, Variables, Heap, Calls, W>
-		: StepPure<(W[2] extends 'pure' ? NineFrames<Calls> : true) extends true ? RunPure<Start[3], Inner & string, Cell, W[0]> : 0, Cell, Start, Inner, Code, Variables, Heap, Calls, W, F>;
-
-/** Goes on with what a function gave when it ran by itself, or goes into it when it could not. */
-type StepPure<Outcome, Cell, Start extends Instruction, Inner, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
-	Outcome extends ['finished', infer Values, Cell, ''] ? StepWith<Code[3], Deliver<Code[1], Values, Variables>, Heap, Calls, W, F>
-		: Step<Start[3], Inner & string, Heap, [Code, Variables, Calls], W, F>;
+		: ((W[2] extends 'pure' ? NineFrames<Calls> : true) extends true ? RunPure<Start[3], Inner & string, Cell, W[0]> : 0) extends ['finished', infer Values, Cell, '']
+			? StepWith<Code[3], Deliver<Code[1], Values, Variables>, Heap, Calls, W, F>
+			: Step<Start[3], Inner & string, Heap, [Code, Variables, Calls], W, F>;
 
 type StepQuick<Value, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Value extends `!${string}` ? Failed<Value, Code, Variables, Heap, Calls, W>
@@ -259,14 +270,9 @@ type StepQuick<Value, Code extends Instruction, Variables extends string, Heap e
 		: StepWith<Code[3], Deliver<Code[1], [Value], Variables>, Heap, Calls, W, F>;
 
 /** `print` with one argument is common enough to have a shorter way, unless there is a `__tostring` that it could need. */
-type StepPrint<Arguments, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
-	Arguments extends [infer Argument]
-		? Heap extends `${string}."__tostring⟩${string}` ? EnterCall<':print', EvaluateList<Arguments, Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-			: StepPrinted<Evaluate<Argument, Variables, Heap>, Code, Variables, Heap, Calls, W, F>
-		: EnterCall<':print', EvaluateList<Arguments, Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>;
-
 type StepPrinted<Value, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Value extends `!${string}` ? Failed<Value, Code, Variables, Heap, Calls, W>
+		: Heap extends `${string}."__tostring⟩${string}` ? EnterCall<':print', [Value], Code, Variables, Heap, Calls, W, F['n']>
 		: Code[1] extends '' ? Step<Code[3], Variables, Heap, Calls, [W[0], `${W[1]}${Text<Value> & string}\n`, W[2], W[3]], F>
 		: StepWith<Code[3], Deliver<Code[1], [], Variables>, Heap, Calls, [W[0], `${W[1]}${Text<Value> & string}\n`, W[2], W[3]], F>;
 
@@ -279,13 +285,10 @@ type EnterCall<Callee, Values, Code extends Instruction, Variables extends strin
 type StepOther<Operator, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Operator extends 'end' ? ReturnNothing<Heap, Calls, W, F>
 		: Operator extends 'for' ? StepFor<Evaluate<Code[2][0], Variables, Heap>, Evaluate<Code[2][1], Variables, Heap>, Code, Variables, Heap, Calls, W, F>
-		: Operator extends 'next by'
-			? Variables extends `${string}${Code[1]}${infer Count}¦${infer Limit}¦${infer By}¦${infer Outer}`
-				? StepBy<AddNumbers<Count, By>, Limit, By, Outer, Code, Heap, Calls, W, F> : never
-			: Operator extends 'returns' ? StepReturns<EvaluateList<Code[2], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-			: Operator extends 'tail call' ? StepTail<Evaluate<Code[2], Variables, Heap>, EvaluateList<Code[4], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
-			: Operator extends 'to close' | 'close' | 'raise' ? Closing<Code, Variables, Heap, Calls, W, F['n']>
-			: StepRare<Rare<Code, Variables, Heap>, Code, Variables, Heap, Calls, W, F>;
+		: Operator extends 'returns' ? StepReturns<EvaluateList<Code[2], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
+		: Operator extends 'tail call' ? StepTail<Evaluate<Code[2], Variables, Heap>, EvaluateList<Code[4], Variables, Heap>, Code, Variables, Heap, Calls, W, F['n']>
+		: Operator extends 'to close' | 'close' | 'raise' ? Closing<Code, Variables, Heap, Calls, W, F['n']>
+		: StepRare<Rare<Code, Variables, Heap>, Code, Variables, Heap, Calls, W, F>;
 
 type StepFor<From, To, Code extends Instruction, Variables extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
 	IsAfter<From, To> extends infer Skipped
@@ -311,10 +314,11 @@ type StepRare<Outcome, Code extends Instruction, Variables extends string, Heap 
 		: Failed<Outcome, Code, Variables, Heap, Calls, W>;
 
 /** Returning one value or none to a call of the program is what most functions do. `Return` is for everything else. */
-type ReturnValue<Value extends string, Heap extends string, Calls, W extends World, F extends Fuel> =
+type ReturnValue<Value, Heap extends string, Calls, W extends World, F extends Fuel> =
 	Calls extends [infer Code extends CallInstruction, infer Variables extends string, infer Outer]
-		? Code[1] extends `‹${string}` ? Step<Code[3], `${Code[1]}${Value}¦${Variables}`, Heap, Outer, W, F>
-			: Code[1] extends `=${infer Name}` ? Step<Code[3], Write<Variables, Name, Value>, Heap, Outer, W, F>
+		? Code[1] extends `‹${string}` ? Step<Code[3], `${Code[1]}${Value & string}¦${Variables}`, Heap, Outer, W, F>
+			: Code[1] extends `=${infer Name}` ? Step<Code[3], Write<Variables, Name, Value & string>, Heap, Outer, W, F>
+			: Code[1] extends '' ? Step<Code[3], Variables, Heap, Outer, W, F>
 			: StepWith<Code[3], Deliver<Code[1], [Value], Variables>, Heap, Outer, W, F>
 		: Return<[Value], Heap, Calls, W, F>;
 
@@ -362,7 +366,7 @@ type SetTwo<Variables extends string, K1 extends string, V1 extends string, K2 e
 
 /** Runs a pure self-recursive function without caller state so the compiler caches its result by arguments. */
 type RunPure<Code extends Instruction, Variables extends string, Heap extends string, Blocks> =
-	Step<Code, Variables, Heap, [], [Blocks, '', 'pure', []], HalfTank> extends infer State ? RunOn<State> : never;
+	Step<Code, Variables, Heap, [], [Blocks, '', 'pure', []], HalfTank> extends infer State ? RunOn<State> extends infer Result ? Result : never : never;
 
 /** Goes on with a program that ran out of fuel, for as many instructions again. */
 type RunOn<State> = State extends Running ? Step<State[1], State[2], State[3], State[4], State[5], HalfTank> : State;
@@ -377,20 +381,13 @@ type Bind<Names extends string[], Arguments extends unknown[], Variables, Heap, 
 		? Arguments extends [infer Argument]
 			? Evaluate<Argument, Variables, Heap> extends infer Value extends string ? `${Name}${Value}¦${Captured}` : never
 			: BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>
-		: Names['length'] extends Arguments['length']
-			? '...' extends Names[number] | Arguments[0] ? BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>
-				: BindFew<Names, Arguments, Variables, Heap, Captured>
-			: BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>;
-
-/** An argument for each parameter. */
-type BindFew<Names extends string[], Arguments extends unknown[], Variables, Heap, Captured extends string> =
-	Names['length'] extends 2
-		? Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Captured>>
-		: Names['length'] extends 3
-			? Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Cell<Names[2], Evaluate<Arguments[2], Variables, Heap>, Captured>>>
-			: Names['length'] extends 4
-				? Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Cell<Names[2], Evaluate<Arguments[2], Variables, Heap>, Cell<Names[3], Evaluate<Arguments[3], Variables, Heap>, Captured>>>>
-				: BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>;
+		: Names['length'] extends 2
+			? Arguments['length'] extends 2 ? '...' extends Names[1] ? BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured> : Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Captured>> : BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>
+			: Names['length'] extends 3
+				? Arguments['length'] extends 3 ? '...' extends Names[2] | Arguments[0] ? BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured> : Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Cell<Names[2], Evaluate<Arguments[2], Variables, Heap>, Captured>>> : BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>
+				: Names['length'] extends 4
+					? Arguments['length'] extends 4 ? '...' extends Names[3] ? BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured> : Cell<Names[0], Evaluate<Arguments[0], Variables, Heap>, Cell<Names[1], Evaluate<Arguments[1], Variables, Heap>, Cell<Names[2], Evaluate<Arguments[2], Variables, Heap>, Cell<Names[3], Evaluate<Arguments[3], Variables, Heap>, Captured>>>> : BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>
+					: BindEach<Names, EvaluateList<Arguments, Variables, Heap>, Captured>;
 
 type Cell<Name extends string, Value, Variables> = `${Name}${Value & string}¦${Variables & string}`;
 

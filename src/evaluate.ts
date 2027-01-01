@@ -202,11 +202,13 @@ type EqualFast<A, B> =
 				: 'false';
 
 export type Equal<A, B, Heap> =
-	EqualFast<A, B> extends infer Result
-		? Result extends 'tables'
-			? Heap extends `${string}."__eq⟩${string}` ? EqualTables<A & string, B & string, Heap> : 'false'
-			: Result
-		: never;
+	A extends `{${string}`
+		? EqualFast<A, B> extends infer Result
+			? Result extends 'tables'
+				? Heap extends `${string}."__eq⟩${string}` ? EqualTables<A & string, B & string, Heap> : 'false'
+				: Result
+			: never
+		: EqualFast<A, B>;
 
 type EqualFloats<A, B> = [TypeOf<A>, TypeOf<B>] extends ['number', 'number'] ? CompareNumbers<A, B> extends '=' ? 'true' : 'false' : 'false';
 
@@ -326,6 +328,9 @@ type MissingGlobal<E, Heap> =
 /** Builtins that can be evaluated in expressions and need the heap. */
 export type HeapPure = 'tostring' | 'string.format' | 'table.concat' | 'rawget' | 'rawlen' | 'getmetatable';
 
+/** The operators that do not calculate anything, of the ones that programs use the most. */
+type Unarithmetic = '.' | '==' | '<' | 'and' | 'or' | 'not' | 'box' | '<=' | '..';
+
 /**
  * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨{0."name⟩`, or
  * else a tuple of an operator and two operands.
@@ -336,26 +341,28 @@ export type HeapPure = 'tostring' | 'string.format' | 'table.concat' | 'rawget' 
  */
 export type Evaluate<E, Variables, Heap> =
 	E extends `‹${string}` ? Read<Variables, E>
-		: E extends string ? E extends `⟨${string}` ? ReadGlobal<E, Heap> : E
 		: E extends { 0: infer Operator; 1: infer A; 2: infer B; }
-			? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
-				: Operator extends '.' ? Index<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-				: Operator extends 'memo' ? Evaluate<A, Project<B & string[], Variables>, ''> & string
+			? Operator extends Unarithmetic
+				? Operator extends '.' ? Index<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
+					: Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
+					: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+					: Operator extends 'and' ? AndThen<Evaluate<A, Variables, Heap>, B, Variables, Heap>
+					: Operator extends 'or' ? OrElse<Evaluate<A, Variables, Heap>, B, Variables, Heap>
+					: Operator extends 'not' ? Not<Evaluate<A, Variables, Heap>>
+					: Operator extends 'box' ? ReadHeap<Heap, Read<Variables, A & string>>
+					: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+					: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+					: Operate<Operator, A, B, Variables, Heap>
+				: Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
 				: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends 'memo' ? Evaluate<A, Project<B & string[], Variables>, ''> & string
 				: Operator extends '*' ? Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
 				: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
-				: Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-				: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
-				: Operator extends 'and' ? AndThen<Evaluate<A, Variables, Heap>, B, Variables, Heap>
-				: Operator extends 'or' ? OrElse<Evaluate<A, Variables, Heap>, B, Variables, Heap>
 				: Operator extends 'sq' ? Square<Evaluate<A, Variables, Heap>> & string
-				: Operator extends 'box' ? ReadHeap<Heap, Read<Variables, A & string>>
-				: Operator extends 'not' ? Not<Evaluate<A, Variables, Heap>>
 				: Operator extends '%' ? Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
-				: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
-				: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
 				: Operate<Operator, A, B, Variables, Heap>
-			: never;
+			: E extends `⟨${string}` ? ReadGlobal<E, Heap>
+			: E;
 
 type ReadGlobal<Name extends string, Heap> = Heap extends `${string}${Name}${infer Value}⟨${string}` ? Value : MissingGlobal<Name, Heap>;
 
