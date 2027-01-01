@@ -28,9 +28,9 @@ type EncodeSource<Source extends string> = HasReserved<Source> extends true ? En
 
 type Load<Source extends string, Arguments> =
 	Parse<Tokens<Source>> extends infer Parsed
-		? Parsed extends [infer Blocks extends World[0], infer Scope]
+		? Parsed extends [infer Blocks, infer Scope]
 			? FromTypes<Arguments, Builtins<Scope>> extends [infer Values, infer Heap extends string]
-				? [Machine<Blocks['0'], `${Scope extends `${string}‹_ENV›${string}` ? '‹_ENV›{0¦' : ''}‹...›${Pack<Values>}¦`, Heap, [], [Blocks, '', [], []]>, Source]
+				? [Machine<Blocks['0' & keyof Blocks], `${Scope extends `${string}‹_ENV›${string}` ? '‹_ENV›{0¦' : ''}‹...›${Pack<Values>}¦`, Heap, [], [Blocks, '', [], []]>, Source]
 				: never
 			: ErrorText<Parsed, Source, 'line '> extends infer Message extends string ? [['error', `"${Message}`, EmptyHeap, ''], Source] : never
 		: never;

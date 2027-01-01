@@ -55,42 +55,38 @@ export type FromText<S> =
 /** N + 1 for N that is not negative. */
 export type Increment<N> =
 	N extends '0' ? '1'
-		: NextDigit[N & string] extends infer Next extends string
-			? string extends Next
-				? N extends `${infer First}${infer Rest}`
-					? NextDigit[First] extends '01' ? `0${Increment<Rest>}` : `${NextDigit[First]}${Rest}`
-					: '1'
-				: Next
-			: never;
+		: string extends NextDigit[N & string] ? N extends '' ? '1' : IncrementLong<N>
+		: NextDigit[N & string];
+
+type IncrementLong<N> =
+	N extends `${infer First}${infer Rest}`
+		? NextDigit[First] extends '01' ? `0${Increment<Rest>}` : `${NextDigit[First]}${Rest}`
+		: never;
 
 export type AddOne<N> =
 	N extends '0' ? '1'
-		: NextSigned[N & string] extends infer Next extends string
-			? string extends Next
-				? N extends `.${string}` ? FloatArithmetic<'+', N, '.1_0'>
-					: N extends `-${string}` ? Add<N, '1'> : Increment<N>
-				: Next
-			: never;
+		: string extends NextSigned[N & string]
+			? N extends `.${string}` ? FloatArithmetic<'+', N, '.1_0'>
+				: N extends `-${string}` ? Add<N, '1'> : IncrementLong<N>
+			: NextSigned[N & string];
 
 export type SubtractOne<N> =
 	N extends '1' ? '0'
 		: PreviousDigit[N & string] extends infer Previous ? string extends Previous ? Add<N, '-1'> : Previous : never;
 
-/** The carry goes to the rest of A, before its next digit is taken. */
 type AddDigits<A, B, Total extends string = ''> =
 	A extends `${infer DigitA}${infer RestA}`
 		? B extends `${infer DigitB}${infer RestB}`
-			? Sum[DigitB] extends `${string}|${DigitA}:${infer Digit}${infer Carry}|${string}`
-				? RestA extends ''
-					? `${Total}${Digit}${Carry extends '' ? RestB : Increment<RestB>}`
-					: RestB extends ''
-						? `${Total}${Digit}${Carry extends '' ? RestA : Increment<RestA>}`
-						: Sum[RestB] extends `${string}|${RestA}:${infer High}|${string}`
-							? Carry extends '' ? `${Total}${Digit}${High}` : `${Total}${Digit}${Increment<High>}`
-							: AddDigits<Carry extends '' ? RestA : Increment<RestA>, RestB, `${Total}${Digit}`>
-				: never
+			? Sum[DigitB] extends `${string}|${DigitA}:${infer Digit}${infer Carry}|${string}` ? AddRests<RestA, RestB, Carry, `${Total}${Digit}`> : never
 			: `${Total}${A}`
 		: `${Total}${B & string}`;
+
+/** What is after the first digit is one digit itself or nothing for most numbers. */
+type AddRests<A extends string, B extends string, Carry, Total extends string> =
+	B extends '' ? `${Total}${Carry extends '' ? A : Increment<A>}`
+		: A extends '' ? `${Total}${Carry extends '' ? B : Increment<B>}`
+		: Sum[B] extends `${string}|${A}:${infer High}|${string}` ? `${Total}${Carry extends '' ? High : Increment<High>}`
+		: AddDigits<Carry extends '' ? A : Increment<A>, B, Total>;
 
 /** A - B where neither is negative, or `<` when the answer would be. The borrow goes to the rest of B. */
 type SubtractDigits<A, B, Total extends string = ''> =
@@ -109,27 +105,26 @@ type DifferenceLong<A, B> =
 		? Result extends '<' ? Glue<'-', SubtractDigits<B, A>> : Result
 		: never;
 
-/** Fast path for 1- or 2-digit natural numbers, avoiding recursion, TrimZeros, and double subtraction. */
+/** What is after the first digit is one digit itself or nothing for most numbers, which takes no recursion. */
 type DifferenceOf<A, B> =
 	A extends `${infer LowA}${infer RestA}`
-		? B extends `${infer LowB}${infer RestB}`
-			? Difference[RestB extends '' ? '0' : RestB] extends `${string}|${RestA extends '' ? '0' : RestA}:${infer High}|${string}`
-				? High extends `-${infer Negative}` ? `-${Borrowed<LowB, LowA, Negative>}`
-					: High extends '0' ? Difference[LowB] extends `${string}|${LowA}:${infer Low}|${string}` ? Low : never
-					: Borrowed<LowA, LowB, High>
-				: DifferenceLong<A, B>
-			: never
+		? B extends `${infer LowB}${infer RestB}` ? DifferenceHigh<Difference[RestB], RestA, LowA, LowB, A, B> : never
 		: never;
 
-/** The digits of a positive difference, where the low ones can borrow from `High`. */
-type Borrowed<LowA extends string, LowB extends string, High extends string> =
-	Difference[LowB] extends `${string}|${LowA}:${infer Low}|${string}`
-		? Low extends `-${infer Missing}`
-			? PreviousDigit[High] extends infer Rest extends string
-				? Rest extends '0' ? Complement[Missing] : `${Complement[Missing]}${Rest}`
-				: never
-			: `${Low}${High}`
-		: never;
+type DifferenceHigh<Row, RestA extends string, LowA extends string, LowB extends string, A, B> =
+	Row extends `${string}|${RestA}:${infer High}|${string}`
+		? High extends '0' ? DifferenceDigit<LowA, LowB>
+			: High extends `-${infer Digit}` ? Glue<'-', Borrowed<DifferenceDigit<LowB, LowA>, Digit>>
+			: Borrowed<DifferenceDigit<LowA, LowB>, High>
+		: DifferenceLong<A, B>;
+
+type DifferenceDigit<A extends string, B extends string> = Difference[B] extends `${string}|${A}:${infer Left}|${string}` ? Left : never;
+
+/** The digits of a positive difference, where the low one can borrow from `High`. */
+type Borrowed<Low, High> =
+	Low extends `-${infer Missing}` ? WithoutZero<Complement[Missing], PreviousDigit[High & string]> : `${Low & string}${High & string}`;
+
+type WithoutZero<Low extends string, High extends string> = High extends '0' ? Low : `${Low}${High}`;
 
 export type Negate<N> = N extends '0' ? '0' : N extends `-${infer Digits}` ? Digits : `-${N & string}`;
 
@@ -144,17 +139,10 @@ export type Add<A, B> =
 		: Sum[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total : AddLong<A, B>;
 
 export type AddLong<A, B> =
-	A extends '0' ? B
-		: B extends '0' ? A
-		: A extends `-${string}`
-			? A extends `-${infer DigitsA}`
-				? B extends `-${string}`
-					? B extends `-${infer DigitsB}` ? Glue<'-', AddDigits<DigitsA, DigitsB>> : never
-					: DifferenceOf<B, DigitsA>
-				: never
-			: B extends `-${string}`
-				? B extends `-${infer DigitsB}` ? DifferenceOf<A, DigitsB> : never
-				: AddDigits<A, B>;
+	A extends `-${string}`
+		? B extends `-${string}` ? Glue<'-', AddDigits<Negate<A>, Negate<B>>> : DifferenceOf<B, Negate<A>>
+		: B extends `-${string}` ? DifferenceOf<A, Negate<B>>
+		: AddDigits<A, B>;
 
 export type Subtract<A, B> =
 	A extends '0' ? Negate<B>
@@ -163,17 +151,10 @@ export type Subtract<A, B> =
 		: Difference[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total : SubtractLong<A, B>;
 
 export type SubtractLong<A, B> =
-	A extends '0' ? Negate<B>
-		: B extends '0' ? A
-		: A extends `-${string}`
-			? A extends `-${infer DigitsA}`
-				? B extends `-${string}`
-					? B extends `-${infer DigitsB}` ? DifferenceOf<DigitsB, DigitsA> : never
-					: Glue<'-', AddDigits<DigitsA, B>>
-				: never
-			: B extends `-${string}`
-				? B extends `-${infer DigitsB}` ? AddDigits<A, DigitsB> : never
-				: DifferenceOf<A, B>;
+	A extends `-${string}`
+		? B extends `-${string}` ? DifferenceOf<Negate<B>, Negate<A>> : Glue<'-', AddDigits<Negate<A>, B>>
+		: B extends `-${string}` ? AddDigits<A, Negate<B>>
+		: DifferenceOf<A, B>;
 
 type CompareDigit<A extends string, B extends string, Same = '='> =
 	A extends B ? Same : Difference[B] extends `${string}|${A}:-${string}|${string}` ? '<' : '>';
@@ -201,20 +182,17 @@ export type Compare<A, B> =
 
 type SumOf<A extends string, B extends string> = Sum[B] extends `${string}|${A}:${infer Total}|${string}` ? Total : never;
 
-type ProductOf<A extends string, B extends string> = Product[B] extends `${string}|${A}:${infer Total}|${string}` ? Total : never;
-
 type MultiplyDigit<A, By extends string> =
 	By extends '1' ? A & string
-		: A extends `${infer Low}${infer High}`
-			? High extends '' ? ProductOf<Low, By>
-				: Low extends '0'
-					? Product[By] extends `${string}|${High}:${infer Upper}|${string}` ? `0${Upper}` : `0${MultiplyDigitLong<High, By>}`
-					: Product[By] extends `${string}|${High}:${infer Upper}|${string}`
-						? Product[By] extends `${string}|${Low}:${infer Digit}${infer Carry}|${string}`
-							? `${Digit}${Carry extends '' ? Upper : Carry extends '1' ? Increment<Upper> : AddDigits<Upper, Carry>}`
-							: never
-						: MultiplyDigitLong<A, By>
-			: never;
+		: A extends `${infer Low}${infer High}` ? MultiplyRow<Product[By], Low, High, A, By>
+		: never;
+
+type MultiplyRow<Row, Low extends string, High extends string, A, By extends string> =
+	Row extends `${string}|${Low}:${infer Digit}${infer Carry}|${string}`
+		? High extends '' ? `${Digit}${Carry}`
+			: Row extends `${string}|${High}:${infer Up0}${infer Up1}|${string}` ? `${Digit}${AddPairs<SumOf<Up0, Carry>, Up1, ''>}`
+			: MultiplyDigitLong<A, By>
+		: never;
 
 type MultiplyDigitLong<A, By extends string, Carry extends string = '0', Total extends string = ''> =
 	A extends `${infer First}${infer Rest}`
@@ -225,27 +203,24 @@ type MultiplyDigitLong<A, By extends string, Carry extends string = '0', Total e
 			: never
 		: Carry extends '0' ? Total : `${Total}${Carry}`;
 
-/** Adds three single base-100 digits, giving 1 or 2 digits (carry is 0, 1 or 2). */
+/** Adds three digits, of which any can be missing. The result is less than 300. */
 type AddThree<A extends string, B extends string, C extends string> =
-	Sum[B] extends `${string}|${A}:${infer D1}${infer C1}|${string}`
-		? Sum[C] extends `${string}|${D1}:${infer D2}${infer C2}|${string}`
-			? C1 extends '' ? `${D2}${C2}`
-				: C2 extends '' ? `${D2}1` : `${D2}2`
+	C extends '' ? SumOf<A, B>
+		: A extends '' ? SumOf<B, C>
+		: B extends '' ? SumOf<A, C>
+		: AddDigit<SumOf<A, B>, Sum[C]>;
+
+/** Adds the digit of `Row` to a sum of two digits. */
+type AddDigit<Total, Row> =
+	Total extends `${infer Digit}${infer High}`
+		? Row extends `${string}|${Digit}:${infer Low}${infer Carry}|${string}`
+			? High extends '' ? `${Low}${Carry}` : `${Low}${Carry extends '' ? High : NextDigit[High]}`
 			: never
 		: never;
 
-/** Combines `H + Q + K` where `H = H0 + 100*H1` (<= 9801), `Q = Q0 + 100*Q1` (<= 198) and `K` is `''` or `'1'`. */
-type CombineHigh<H0 extends string, H1 extends string, Q0 extends string, Q1 extends string> =
-	Sum[Q0] extends `${string}|${H0}:${infer D2}${infer K2}|${string}`
-		? H1 extends ''
-			? Q1 extends '' ? `${D2}${K2}` : K2 extends '' ? `${D2}${Q1}` : `${D2}${NextDigit[Q1]}`
-			: Q1 extends ''
-				? K2 extends '' ? `${D2}${H1}` : `${D2}${NextDigit[H1]}`
-				: K2 extends '' ? `${D2}${NextDigit[H1]}` : `${D2}${SumOf<H1, '2'>}`
-		: never;
-
-export type Double<A> =
-	A extends `-${string}` ? A extends `-${infer Digits}` ? `-${DoubleNatural<Digits>}` : never : DoubleNatural<A>;
+/** Puts the second digits after the sum of the first ones, which can have a carry. */
+type AddPairs<Low, HighA extends string, HighB extends string> =
+	Low extends `${infer Digit}${infer Carry}` ? `${Digit}${AddThree<HighA, HighB, Carry>}` : '';
 
 type DoubleNatural<A> =
 	A extends `${infer Low}${infer High}`
@@ -255,51 +230,33 @@ type DoubleNatural<A> =
 				: never
 		: never;
 
-/** Adds a single cross-product high digit and carry into `H = H0 + 100*H1`. */
-type AddHigh<H0 extends string, H1 extends string, X extends string, K1 extends string> =
-	(K1 extends '' ? SumOf<H0, X> : AddThree<H0, X, K1>) extends `${infer D2}${infer K2}`
-		? H1 extends '' ? `${D2}${K2}` : K2 extends '' ? `${D2}${H1}` : `${D2}${NextDigit[H1]}`
-		: never;
-
-/** Multiplies two 2-digit natural numbers directly using single-digit table lookups. */
-type MulTwo<LowA extends string, HighA extends string, LowB extends string, HighB extends string, H extends string> =
-	Product[LowB] extends `${string}|${LowA}:${infer L}${infer C0}|${string}`
-		? Product[HighB] extends `${string}|${LowA}:${infer P0}${infer P1}|${string}`
-			? Product[LowB] extends `${string}|${HighA}:${infer Q0}${infer Q1}|${string}`
-				? (C0 extends '' ? SumOf<P0, Q0> : AddThree<P0, Q0, C0>) extends `${infer D1}${infer K1}`
-					? H extends `${infer H0}${infer H1}`
-						? P1 extends ''
-							? Q1 extends ''
-								? K1 extends '' ? `${L}${D1}${H}` : `${L}${D1}${CombineHigh<H0, H1, K1, ''>}`
-								: `${L}${D1}${AddHigh<H0, H1, Q1, K1>}`
-							: Q1 extends '' ? `${L}${D1}${AddHigh<H0, H1, P1, K1>}`
-							: (K1 extends '' ? SumOf<P1, Q1> : AddThree<P1, Q1, K1>) extends `${infer R0}${infer R1}`
-								? `${L}${D1}${CombineHigh<H0, H1, R0, R1>}`
-								: never
-						: never
-					: never
-				: never
-			: never
-		: never;
-
-/**
- * For two digits on each side the outside products do not overlap. Add the cross products and
- * high product directly using single-digit table lookups without invoking `AddDigits`.
- */
 type MultiplyNatural<A, B> =
 	A extends '2' ? DoubleNatural<B>
 		: A extends `${infer LowA}${infer HighA}`
 			? B extends `${infer LowB}${infer HighB}`
-				? HighA extends ''
-					? HighB extends '' ? ProductOf<LowA, LowB> : MultiplyDigit<B, LowA>
+				? HighA extends '' ? MultiplyDigit<B, LowA>
 					: HighB extends '' ? MultiplyDigit<A, LowB>
-					: Product[HighB] extends `${string}|${HighA}:${infer H}|${string}`
-						? LowA extends '0' ? LowB extends '0' ? `00${H}` : `0${MultiplyDigit<B, HighA>}`
-							: LowB extends '0' ? `0${MultiplyDigit<A, HighB>}`
-							: MulTwo<LowA, HighA, LowB, HighB, H>
-						: MultiplyStrip<A, B>
+					: MultiplyTwo<Product[LowB], Product[HighB], LowA, HighA, A, B>
 				: never
 			: never;
+
+/** Two digits on each side take four products. Those of the low digits and of the high digits do not overlap. */
+type MultiplyTwo<RowLow, RowHigh, LowA extends string, HighA extends string, A, B> =
+	RowHigh extends `${string}|${HighA}:${infer High0}${infer High1}|${string}`
+		? RowHigh extends `${string}|${LowA}:${infer P0}${infer P1}|${string}` ? MultiplyLow<RowLow, LowA, HighA, P0, P1, High0, High1> : never
+		: MultiplyStrip<A, B>;
+
+type MultiplyLow<Row, LowA extends string, HighA extends string, P0 extends string, P1 extends string, High0 extends string, High1 extends string> =
+	Row extends `${string}|${LowA}:${infer Low}${infer Carry}|${string}`
+		? Row extends `${string}|${HighA}:${infer Q0}${infer Q1}|${string}` ? AddProducts<Low, AddThree<P0, Q0, Carry>, P1, Q1, High0, High1> : never
+		: never;
+
+/** `Middle` is the sum of everything for the second digit, which can have a carry. */
+type AddProducts<Low extends string, Middle, P1 extends string, Q1 extends string, High0 extends string, High1 extends string> =
+	Middle extends `${infer Digit}${infer Carry}` ? `${Low}${Digit}${AddUpper<AddThree<P1, Q1, Carry>, High0, High1>}` : never;
+
+type AddUpper<Sum, High0 extends string, High1 extends string> =
+	Sum extends `${infer Sum0}${infer Sum1}` ? AddPairs<SumOf<High0, Sum0>, High1, Sum1> : `${High0}${High1}`;
 
 /** Strip trailing base-100 zeros tail-recursively for 3+ digit numbers (such as fixed-point 100^20). */
 type MultiplyStrip<A, B, Zeros extends string = ''> =
@@ -319,33 +276,21 @@ type MultiplyDigits<A, B, Done extends string = '', Total extends string = ''> =
 			: never
 		: `${Done}${Total}`;
 
-/** Fast squaring for `x * x`, halving operand evaluation, sign checks, and cross-product lookups. */
-export type SquareLong<A> =
-	A extends '0' ? '0'
-		: A extends `-${string}` ? A extends `-${infer Digits}` ? SquareNatural<Digits> : never : SquareNatural<A>;
+/** The products of the low and the high digit are the same one when both sides are, which saves a question. */
+export type SquareLong<A> = SquareNatural<A extends `-${string}` ? Negate<A> : A>;
 
 type SquareNatural<A> =
 	A extends `${infer Low}${infer High}`
-		? High extends '' ? ProductOf<Low, Low>
-			: Low extends '0'
-				? Product[High] extends `${string}|${High}:${infer H}|${string}` ? `00${H}` : MultiplyStrip<A, A>
-				: Product[High] extends `${string}|${High}:${infer H}|${string}`
-					? Product[Low] extends `${string}|${Low}:${infer L}${infer C0}|${string}`
-						? Product[High] extends `${string}|${Low}:${infer X0}${infer X1}|${string}`
-							? (C0 extends '' ? SumOf<X0, X0> : AddThree<X0, X0, C0>) extends `${infer D1}${infer K1}`
-								? H extends `${infer H0}${infer H1}`
-									? X1 extends ''
-										? K1 extends '' ? `${L}${D1}${H}`
-											: `${L}${D1}${CombineHigh<H0, H1, K1, ''>}`
-										: (K1 extends '' ? SumOf<X1, X1> : AddThree<X1, X1, K1>) extends `${infer Q0}${infer Q1}`
-											? `${L}${D1}${CombineHigh<H0, H1, Q0, Q1>}`
-											: never
-									: never
-								: never
-							: never
-						: never
-					: MultiplyStrip<A, A>
+		? High extends '' ? MultiplyDigit<Low, Low> : SquareTwo<Product[High], Low, High, A>
 		: never;
+
+type SquareTwo<Row, Low extends string, High extends string, A> =
+	Row extends `${string}|${High}:${infer High0}${infer High1}|${string}`
+		? Row extends `${string}|${Low}:${infer P0}${infer P1}|${string}` ? SquareLow<Product[Low], Low, P0, P1, High0, High1> : never
+		: MultiplyStrip<A, A>;
+
+type SquareLow<Row, LowA extends string, P0 extends string, P1 extends string, High0 extends string, High1 extends string> =
+	Row extends `${string}|${LowA}:${infer Low}${infer Carry}|${string}` ? AddProducts<Low, AddThree<P0, P0, Carry>, P1, P1, High0, High1> : never;
 
 export type Multiply<A, B> =
 	A extends '0' ? '0'
@@ -356,14 +301,9 @@ export type MultiplyLong<A, B> =
 	A extends '0' ? '0'
 		: B extends '0' ? '0'
 		: A extends `-${string}`
-			? A extends `-${infer DigitsA}`
-				? B extends `-${string}`
-					? B extends `-${infer DigitsB}` ? MultiplyNatural<DigitsA, DigitsB> : never
-					: Glue<'-', MultiplyNatural<DigitsA, B>>
-				: never
-			: B extends `-${string}`
-				? B extends `-${infer DigitsB}` ? Glue<'-', MultiplyNatural<A, DigitsB>> : never
-				: MultiplyNatural<A, B>;
+			? B extends `-${string}` ? MultiplyNatural<Negate<A>, Negate<B>> : Glue<'-', MultiplyNatural<Negate<A>, B>>
+			: B extends `-${string}` ? Glue<'-', MultiplyNatural<A, Negate<B>>>
+			: MultiplyNatural<A, B>;
 
 /** Divides `High * 100 + Low`, where High is less than the divisor. What is left of the hundreds is added to Low. */
 type DivideTwoDigits<High extends string, Low extends string, B extends string> =

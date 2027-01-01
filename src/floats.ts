@@ -33,7 +33,6 @@ import type {
 	Take,
 } from './strings.ts';
 import type {
-	Digit,
 	FromHexadecimal,
 	HalvingsOf,
 	LargePowerOfFive,
@@ -77,10 +76,13 @@ type BitsBelow<Digits> = Multiply<Digits, 'çIxcÅ6'> extends `${string}${string
 
 /** How many bits N has. The bits of its highest digit and those of the places below add up to that, or one less. */
 export type BitLength<N> =
-	N extends Digit ? N extends '0' ? '0' : Increment<HalvingsOf[N]>
-		: Add<HalvingsOf[HighestDigit<N>], BitsBelow<SubtractOne<Length<N>>>> extends infer Bits
-			? Compare<N, TwoToThe<Increment<Bits>>> extends '<' ? Increment<Bits> : Increment<Increment<Bits>>
-			: never;
+	N extends '0' ? '0'
+		: string extends HalvingsOf[N & string] ? LongBitLength<N> : Increment<HalvingsOf[N & string]>;
+
+type LongBitLength<N> =
+	Add<HalvingsOf[HighestDigit<N>], BitsBelow<SubtractOne<Length<N>>>> extends infer Bits
+		? Compare<N, TwoToThe<Increment<Bits>>> extends '<' ? Increment<Bits> : Increment<Increment<Bits>>
+		: never;
 
 /** Whether N is certainly below 2^53, without counting its bits. */
 type IsShort<N> = N extends `${string}${string}${string}${string}${string}${string}${string}${infer Rest}` ? Rest extends '' ? true : false : true;

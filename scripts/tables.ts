@@ -102,6 +102,15 @@ function lines(value: (left: number, right: number) => string | undefined): stri
 	});
 }
 
+/** The same, where no digit at all counts as zero, so that what is after the first digit of a number can be looked up too. */
+function linesWithNothing(value: (left: number, right: number) => string, nothing: string): string {
+	const all: [string, number][] = [['', 0], ...digits.entries().map(([index, digit]): [string, number] => [digit, index])];
+	return record(all.map(([right, second]) => {
+		const cells = all.map(([left, first]) => `${left}:${left === '' && right === '' ? nothing : value(first, second)}`);
+		return [right, `|${cells.join('|')}|`];
+	}));
+}
+
 const divide = (left: number, right: number): string => `${encode(Math.floor(left / right))}${encode(left % right)}`;
 
 /** Bytes that are not ASCII are braille characters, which are 256 in a row and have no uppercase or lowercase. */
@@ -213,10 +222,10 @@ export type ToHexadecimal = ${record([...'0123456789abcdef'].map((char, index) =
 
 export type FromHexadecimal = ${record([...'0123456789abcdef'].map((char, index) => [char, encode(index)]))};
 
-export type Sum = ${lines((left, right) => encode(left + right))};
+export type Sum = ${linesWithNothing((left, right) => encode(left + right), '')};
 
 /** What is left of a digit, by what is taken away from it. */
-export type Difference = ${lines((left, right) => (left < right ? `-${encode(right - left)}` : encode(left - right)))};
+export type Difference = ${linesWithNothing((left, right) => (left < right ? `-${encode(right - left)}` : encode(left - right)), '0')};
 
 export type Product = ${lines((left, right) => encode(left * right))};
 

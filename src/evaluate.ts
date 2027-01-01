@@ -39,7 +39,6 @@ import type {
 	DivideByHundred,
 	DivideByThousand,
 	DivideLong,
-	Double,
 	Modulo as IntModulo,
 	ModuloLong,
 	Multiply,
@@ -158,20 +157,18 @@ type FloatOperation<Operator, A, B> =
 /** Any two numbers. */
 export type AddNumbers<A, B> = Plus<A, B>;
 
+/** Nothing but an integer starts with a digit, so the sum of anything else is `never`. Asking before would cost more than the sum. */
+type Settle<Result, Operator, A, B> = Result & string extends never ? ArithmeticOnOthers<Operator, A, B> : Result;
+
 type Plus<A, B> =
-	Sum[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total
-		: A extends NotAnInteger ? ArithmeticOnOthers<'+', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'+', A, B> : AddLong<A, B>;
+	Sum[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total : Settle<AddLong<A, B>, '+', A, B>;
 type Minus<A, B> =
-	Difference[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total
-		: A extends NotAnInteger ? ArithmeticOnOthers<'-', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'-', A, B> : SubtractLong<A, B>;
+	Difference[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total : Settle<SubtractLong<A, B>, '-', A, B>;
 type Times<A, B> =
-	A extends '2'
-		? B extends NotAnInteger ? ArithmeticOnOthers<'*', '2', B> : Double<B>
-		: Product[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total
+	Product[B & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total
 		: A extends NotAnInteger ? ArithmeticOnOthers<'*', A, B> : B extends NotAnInteger ? ArithmeticOnOthers<'*', A, B> : MultiplyLong<A, B>;
 type Square<A> =
-	Product[A & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total
-		: A extends NotAnInteger ? ArithmeticOnOthers<'*', A, A> : SquareLong<A>;
+	Product[A & string] extends `${string}|${A & string}:${infer Total}|${string}` ? Total : Settle<SquareLong<A>, '*', A, A>;
 
 type Over<A, B> =
 	B extends '0A'
@@ -262,26 +259,36 @@ type Joinable<Value> =
 		: Attempt<'concatenate', Value>;
 
 /** `Table[Key]`, going on to the metatable's `__index` when there is nothing there. */
-export type Index<Table extends string, Key extends string, Heap> =
-	Heap extends `${string}⟨${Table}.${Key}⟩${infer Value}⟨${string}` ? Value
-		: Table extends `{${infer Id}`
-			? Key extends UnusualKey ? Key extends `!${string}` ? Key : ToKey<Key> extends infer Same extends string ? Same extends Key ? MissingField<Table, Key, Heap> : Index<Table, Same, Heap> : never
-				// asking for the metatable itself costs more, and most tables do not have one
-				: Heap extends `${string}⟨{${Id}^⟩${string}` ? MissingField<Table, Key, Heap> : 'nil'
-			: Table extends `"${string}`
-				? Heap extends `${string}⟨{string#⟩${string}`
-					? Heap extends `${string}⟨{text."__index⟩${infer Fallback}⟨${string}`
-						? Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback & string, Key, Heap>
-						: 'nil'
-					: Key extends `"${infer Name}` ? `string.${Name}` extends BuiltinName ? `:string.${Name}` : 'nil' : 'nil'
-				: Table extends `!${string}` ? Table
-				: Table extends `$${string}` ? Key extends `"${infer Name}` ? `file.${Name}` extends BuiltinName ? `:file.${Name}` : 'nil' : 'nil'
-				: MissingField<Table & string, Key, Heap, Key extends `!${string}` ? Key : `!attempt to index a ${TypeOf<Table>} value`>;
+export type Index<Table, Key, Heap> =
+	Heap extends `${string}⟨${Table & string}.${Key & string}⟩${infer Value}⟨${string}` ? Value
+		: Key extends UnusualKey ? IndexUnusual<Table, Key, Heap>
+		: Table extends `{${string}`
+			// asking for the metatable itself costs more, and most tables do not have one
+			? Heap extends `${string}⟨${Table}^⟩${string}` ? MissingField<Table, Key, Heap> : 'nil'
+			: IndexOther<Table, Key, Heap>;
+
+type IndexUnusual<Table, Key, Heap> =
+	Table extends `{${string}`
+		? Key extends `!${string}` ? Key
+			: ToKey<Key> extends infer Same ? Same extends Key ? MissingField<Table, Key, Heap> : Index<Table, Same, Heap> : never
+		: IndexOther<Table, Key, Heap>;
+
+/** Strings have a metatable from the start, which only counts when the program changes it. */
+type IndexOther<Table, Key, Heap> =
+	Table extends `"${string}`
+		? Heap extends `${string}⟨{string#⟩${string}`
+			? Heap extends `${string}⟨{text."__index⟩${infer Fallback}⟨${string}`
+				? Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback, Key, Heap>
+				: 'nil'
+			: Key extends `"${infer Name}` ? `string.${Name}` extends BuiltinName ? `:string.${Name}` : 'nil' : 'nil'
+		: Table extends `!${string}` ? Table
+		: Table extends `$${string}` ? Key extends `"${infer Name}` ? `file.${Name}` extends BuiltinName ? `:file.${Name}` : 'nil' : 'nil'
+		: MissingField<Table, Key, Heap, Key extends `!${string}` ? Key : `!attempt to index a ${TypeOf<Table>} value`>;
 
 /** For keys that are fractions, which have no other way to write them, and for types with a metatable for all of their values. */
-type MissingField<Table extends string, Key extends string, Heap, Otherwise = 'nil'> =
+type MissingField<Table, Key, Heap, Otherwise = 'nil'> =
 	HandlerOf<Table, '__index', Heap> extends infer Fallback
-		? Fallback extends 'nil' ? Otherwise : Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback & string, Key, Heap>
+		? Fallback extends 'nil' ? Otherwise : Fallback extends `${'(' | ':'}${string}` ? '!attempt to use __index' : Index<Fallback, Key, Heap>
 		: never;
 
 type LengthOf<Value, Heap> =
@@ -321,74 +328,63 @@ export type HeapPure = 'tostring' | 'string.format' | 'table.concat' | 'rawget' 
 
 /**
  * An expression is a constant, which is a value itself, a variable, which is `‹name›`, a global, which is `⟨{0."name⟩`, or
- * else a tuple of an operator and two operands. Matching the three numbered properties saves instantiating a
- * tuple for each node. Calls go through infer so the checker caches them by operand values.
+ * else a tuple of an operator and two operands.
+ *
+ * The compiler goes through all of the conditions around a true branch again each time that it takes one, and for each of
+ * those through the ones around that. So what runs often is never inside of more than two, and goes on in another type.
+ * It only remembers what a type gives when that is not a tail call, and `& string` is the cheapest way to not be one.
  */
 export type Evaluate<E, Variables, Heap> =
-	E extends string
-		? E extends `‹${string}`
-			? Variables extends `${string}${E}${infer Value}¦${string}` ? Value : 'nil'
-			: E extends `⟨${string}`
-				? Heap extends `${string}${E}${infer Value}⟨${string}` ? Value : MissingGlobal<E, Heap>
-				: E
+	E extends `‹${string}` ? Read<Variables, E>
+		: E extends string ? E extends `⟨${string}` ? ReadGlobal<E, Heap> : E
 		: E extends { 0: infer Operator; 1: infer A; 2: infer B; }
-			// each true branch makes the compiler go through all the conditions around it again, so the groups are not inside each other
-			? Operator extends '+' | '-' | '*'
-				? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-					: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-					: Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
+			? Operator extends '+' ? Plus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
 				: Operator extends '.' ? Index<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-				: Operator extends 'and' | 'or' | 'not' | 'memo'
-					? Operator extends 'memo' ? Evaluate<A, Project<B, Variables>, ''> extends infer Value ? Value : never // not a tail call, because the compiler does not remember what those give
-						: Evaluate<A, Variables, Heap> extends infer Left
-							? Operator extends 'and' ? Left extends Falsy | `!${string}` ? Left : Evaluate<B, Variables, Heap>
-								: Operator extends 'or' ? Left extends Falsy ? Evaluate<B, Variables, Heap> : Left
-								: Not<Left>
-							: never
-					: Operator extends '//' | '%' | 'sq' | 'box'
-						? Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-							: Operator extends 'sq' ? Square<Evaluate<A, Variables, Heap>> extends infer Result ? Result : never
-							: Operator extends 'box' ? ReadHeap<Heap, Read<Variables, A & string>>
-							: Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-						: Operator extends '==' | '~=' | '<' | '<='
-							? Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
-								: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-								: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-								: Not<Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>>
-							: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>>
-							: Operator extends 'pure' ? Pure<A, EvaluateList<B, Variables, Heap>, A extends HeapPure ? Heap : ''> extends infer Result ? Result : never
-							: Operator extends '#' ? LengthOf<Evaluate<A, Variables, Heap>, Heap>
-							: Operator extends 'item' ? Item<Read<Variables, A & string>, B>
-							: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>> extends infer Result ? Result : never
-							: Operator extends 'only' ? Evaluate<A, Variables, Heap>
-							: Operator extends '/' | '^' ? FloatOperation<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-							: Operator extends '&' | '|' | '~' | '<<' | '>>' | 'complement' ? Bitwise<Operator, Evaluate<A, Variables, Heap>, Operator extends 'complement' ? '0' : Evaluate<B, Variables, Heap>> extends infer Result ? Result : never
-							: never
+				: Operator extends 'memo' ? Evaluate<A, Project<B & string[], Variables>, ''> & string
+				: Operator extends '-' ? Minus<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends '*' ? Times<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends '//' ? Over<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends '==' ? Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>
+				: Operator extends '<' ? Less<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends 'and' ? AndThen<Evaluate<A, Variables, Heap>, B, Variables, Heap>
+				: Operator extends 'or' ? OrElse<Evaluate<A, Variables, Heap>, B, Variables, Heap>
+				: Operator extends 'sq' ? Square<Evaluate<A, Variables, Heap>> & string
+				: Operator extends 'box' ? ReadHeap<Heap, Read<Variables, A & string>>
+				: Operator extends 'not' ? Not<Evaluate<A, Variables, Heap>>
+				: Operator extends '%' ? Modulo<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends '<=' ? LessOrEqual<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operator extends '..' ? Concatenate<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+				: Operate<Operator, A, B, Variables, Heap>
 			: never;
 
+type ReadGlobal<Name extends string, Heap> = Heap extends `${string}${Name}${infer Value}⟨${string}` ? Value : MissingGlobal<Name, Heap>;
+
+/** The operators that programs use less. */
+type Operate<Operator, A, B, Variables, Heap> =
+	Operator extends 'pure' ? Pure<A, EvaluateList<B, Variables, Heap>, A extends HeapPure ? Heap : ''> & string
+		: Operator extends '~=' ? Not<Equal<Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>, Heap>>
+		: Operator extends '#' ? LengthOf<Evaluate<A, Variables, Heap>, Heap>
+		: Operator extends 'item' ? Item<Read<Variables, A & string>, B>
+		: Operator extends 'negate' ? NegateValue<Evaluate<A, Variables, Heap>> & string
+		: Operator extends 'only' ? Evaluate<A, Variables, Heap>
+		: Operator extends '/' | '^' ? FloatOperation<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+		: Operator extends 'complement' ? Bitwise<Operator, Evaluate<A, Variables, Heap>, '0'> & string
+		: Operator extends '&' | '|' | '~' | '<<' | '>>' ? Bitwise<Operator, Evaluate<A, Variables, Heap>, Evaluate<B, Variables, Heap>> & string
+		: never;
+
+/** What is on the right is only worked out when the left does not decide it. */
+type AndThen<Left, B, Variables, Heap> = Left extends Falsy | `!${string}` ? Left : Evaluate<B, Variables, Heap>;
+type OrElse<Left, B, Variables, Heap> = Left extends Falsy ? Evaluate<B, Variables, Heap> : Left;
+
+type Cell<Name extends string, Variables> = Variables extends `${string}${Name}${infer Value}¦${string}` ? `${Name}${Value}¦` : never;
+
 /** Only the variables with these names. */
-export type Project<Names, Variables> =
-	Names extends { 0: infer A extends string; 1: infer B extends string; length: 2; }
-		? Variables extends `${string}${A}${infer ValueA}¦${string}`
-			? Variables extends `${string}${B}${infer ValueB}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦` : never
-			: never
-		: Names extends { 0: infer A extends string; length: 1; }
-			? Variables extends `${string}${A}${infer ValueA}¦${string}` ? `${A}${ValueA}¦` : never
-			: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; length: 3; }
-				? Variables extends `${string}${A}${infer ValueA}¦${string}`
-					? Variables extends `${string}${B}${infer ValueB}¦${string}`
-						? Variables extends `${string}${C}${infer ValueC}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦${C}${ValueC}¦` : never
-						: never
-					: never
-				: Names extends { 0: infer A extends string; 1: infer B extends string; 2: infer C extends string; 3: infer D extends string; length: 4; }
-					? Variables extends `${string}${A}${infer ValueA}¦${string}`
-						? Variables extends `${string}${B}${infer ValueB}¦${string}`
-							? Variables extends `${string}${C}${infer ValueC}¦${string}`
-								? Variables extends `${string}${D}${infer ValueD}¦${string}` ? `${A}${ValueA}¦${B}${ValueB}¦${C}${ValueC}¦${D}${ValueD}¦` : never
-								: never
-							: never
-						: never
-					: '';
+export type Project<Names extends string[], Variables> =
+	Names['length'] extends 2 ? `${Cell<Names[0] & string, Variables>}${Cell<Names[1] & string, Variables>}`
+		: Names['length'] extends 1 ? Cell<Names[0] & string, Variables>
+		: Names['length'] extends 3 ? `${Cell<Names[0] & string, Variables>}${Cell<Names[1] & string, Variables>}${Cell<Names[2] & string, Variables>}`
+		: Names['length'] extends 4 ? `${Cell<Names[0] & string, Variables>}${Cell<Names[1] & string, Variables>}${Cell<Names[2] & string, Variables>}${Cell<Names[3] & string, Variables>}`
+		: '';
 
 /** The value at a position of several in one cell, counting from 0. */
 type Item<Packed, Position> =

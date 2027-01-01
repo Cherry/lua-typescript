@@ -4,6 +4,7 @@ import type {
 	CallChecked,
 	Checked,
 	Mismatch,
+	SignatureOf,
 	Signatures,
 } from './checked.ts';
 import type {
@@ -365,7 +366,7 @@ type PureOfAny<Name, Arguments, Heap> =
 					: Name extends 'math.tointeger' ? A extends `!${string}` ? A : AsInteger<A> extends infer Whole ? IsInteger<Whole> extends true ? Whole : 'nil' : never
 					: Name extends 'math.type' ? A extends `!${string}` ? A : TypeOf<A> extends 'number' ? A extends `.${string}` ? '"float' : '"integer' : 'nil'
 					: Name extends 'math.ult' | 'math.fmod' | 'table.concat'
-						? Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Name extends 'table.concat' ? Concatenated<Good, Heap> : OnTwo<Name, Good> : never
+						? Checked<Name, Arguments, SignatureOf<Name>> extends infer Good ? Name extends 'table.concat' ? Concatenated<Good, Heap> : OnTwo<Name, Good> : never
 						: Name extends 'tostring' ? ToString<A, Heap>
 						: Name extends 'type' ? A extends `!${string}` ? A : `"${TypeOf<A>}`
 						: Name extends 'tonumber' ? Second<Arguments> extends infer Base ? Base extends 'nil' ? ToNumber<A> : ToNumberIn<A, AsInteger<Base>> : never
@@ -528,7 +529,7 @@ export type Call<Name, Arguments, Heap extends string> =
 		: Name extends 'print' ? [[], Heap, Line<Arguments, Heap>]
 		: Name extends UncheckedName ? CallUnchecked<Name, Arguments, Heap>
 		: Name extends keyof Signatures
-			? Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Good extends string ? Good : Name extends SystemName ? CallSystem<Name, Good, Heap> : ValuesOrError<Heap, CallChecked<Name, Good>> : never
+			? Checked<Name, Arguments, SignatureOf<Name>> extends infer Good ? Good extends string ? Good : Name extends SystemName ? CallSystem<Name, Good, Heap> : ValuesOrError<Heap, CallChecked<Name, Good>> : never
 			: Name extends 'io.write'
 				? Written<Arguments> extends infer Output ? Output extends `!${string}` ? Output : [['$2'], Heap, Output] : never
 				: Name extends 'table.pack'
@@ -553,7 +554,7 @@ type CallUnchecked<Name, Arguments, Heap extends string> =
 						? A extends Falsy
 							? Raise<Arguments extends [unknown, infer Message, ...unknown[]] ? Message : '"assertion failed!', '1'>
 							: [Arguments, Heap, '']
-						: Name extends 'table.create' ? Created<Checked<Name, Arguments, Signatures[Name]>, Heap> : never
+						: Name extends 'table.create' ? Created<Checked<Name, Arguments, SignatureOf<Name>>, Heap> : never
 		: Mismatch<Name, Arguments>;
 
 /** Lua makes room for that many elements, and there is nothing to make room in here. */
@@ -570,10 +571,10 @@ type CallOnTable<Name, Table extends string, Arguments, Heap extends string> =
 		: Name extends 'ipairs' ? [[':ipairs.next', Table, '0'], Heap, '']
 		: Name extends 'table.insert' ? HeapOrError<InsertInto<Heap, Arguments>, []>
 		: Name extends 'table.remove'
-			? (Second<Arguments> extends 'nil' ? ['nil'] : Checked<Name, Arguments, Signatures[Name]> extends infer Good ? Good extends [unknown, infer Position] ? [Position] : Good : never) extends infer Pos
+			? (Second<Arguments> extends 'nil' ? ['nil'] : Checked<Name, Arguments, SignatureOf<Name>> extends infer Good ? Good extends [unknown, infer Position] ? [Position] : Good : never) extends infer Pos
 				? Pos extends [infer P] ? RemoveFrom<Heap, Table, P> : Pos
 				: never
-			: Name extends 'table.unpack' ? ValuesOrError<Heap, UnpackChecked<Checked<Name, Arguments, Signatures[Name]>, Heap>>
+			: Name extends 'table.unpack' ? ValuesOrError<Heap, UnpackChecked<Checked<Name, Arguments, SignatureOf<Name>>, Heap>>
 			: Name extends 'setmetatable'
 				? Arguments extends [unknown, infer Metatable extends string, ...unknown[]]
 					? (Heap extends `${string}."__metatable⟩${string}` ? HandlerOf<Table, '__metatable', Heap> : 'nil') extends 'nil'

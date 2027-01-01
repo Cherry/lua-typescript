@@ -41,7 +41,10 @@ type Operator =
 /** What makes splitting a line at its spaces wrong. */
 type Delimiter = '"' | '\'' | '--' | '[[' | '[=';
 
-type Name<Text extends string> = Text extends Keyword ? `${Text}¦` : `‹${Text}›¦`;
+/** Looking for a word in a text is much faster than comparing it with each part of a union. */
+type Keywords = ' and break do else elseif end false for function goto if in local nil not or repeat return then true until while ';
+
+type Name<Text extends string> = Keywords extends `${string} ${Text} ${string}` ? `${Text}¦` : `‹${Text}›¦`;
 
 type ScanWord<S, Text extends string, Tokens extends string> =
 	S extends `${infer Char}${infer Second}${infer Rest}`

@@ -167,10 +167,13 @@ interface TypeNames {
 /** The error for arguments that a function could not use. */
 export type Mismatch<Name, Values> =
 	Name extends '' ? never
-		: Values extends unknown[]
-			? FindError<Values> extends `!${infer Message}` ? `!${Message}`
-				: Checked<Name, Values, Signatures[Name & keyof Signatures]> extends infer Message ? Message extends string ? Message : `!${Name & string} is not supported` : never
-			: never;
+		: FindError<Values> extends `!${infer Message}` ? `!${Message}`
+		: MismatchOf<Name, Checked<Name, Values, SignatureOf<Name>>>;
+
+type MismatchOf<Name, Message> = Message extends string ? Message : `!${Name & string} is not supported`;
+
+/** Going through every name to check this is work for each place that does, so there is only one. */
+export type SignatureOf<Name> = Name extends keyof Signatures ? Signatures[Name] : never;
 
 /** The arguments with the types that the function needs, or an error. 0 stands for one that is not there. */
 export type Checked<Name, Values, Signature, Position extends unknown[] = [0], Result extends unknown[] = []> =

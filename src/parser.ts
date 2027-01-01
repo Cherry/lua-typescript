@@ -283,10 +283,8 @@ type PureCall<Callee, Values> =
 
 type LibraryField<Library extends string, Name extends string> =
 	Library extends `:${infer Short extends LibraryName | 'native'}`
-		? `${Short}.${Name}` extends infer Full extends string
-			? Full extends BuiltinName ? `:${Full}`
-				: Constants[Full] extends infer Known ? string extends Known ? `!${Full} is not supported` : Known : never
-			: never
+		? `${Short}.${Name}` extends BuiltinName ? `:${Short}.${Name}`
+			: string extends Constants[`${Short}.${Name}`] ? `!${Short}.${Name} is not supported` : Constants[`${Short}.${Name}`]
 		: ['.', Library, `"${Name}`];
 
 /** Takes the operators that the next one ends off the stack, until it is known what `Value` belongs to. */
@@ -1194,6 +1192,10 @@ type TagFunction<Blocks, Id extends string, SelfVar extends string> =
 
 type Fact = [label: string, code: unknown, next: unknown, self?: unknown];
 
+/** The blocks by label, for the ones that look into another. */
+type BlockMap = { [label: string]: Fact; };
+type ByLabel<Blocks extends Fact> = { [Block in Blocks as Block[0]]: Block };
+
 /** Extracts a string-equality guard from the head of a block's reverse-linked instruction list. */
 type HeadEqIf<Code, Var extends string, Tail = []> =
 	Code extends ['if', infer FalseLabel extends string, ['==', Var, infer Lit extends `"${string}`], 0, unknown, []]
@@ -1203,23 +1205,21 @@ type HeadEqIf<Code, Var extends string, Tail = []> =
 			: 0;
 
 /** Extra link context; `0` in the common case when there are no string constants, self-pure tags, or switch chains. */
-type LinkExtra = 0 | [strConsts: string, selfTag: unknown, elseIf: Fact | 0];
+type LinkExtra = 0 | [strConsts: string, selfTag: unknown, elseIf: BlockMap | 0];
 
 /** Walks consecutive `elseif var == "lit"` blocks to build an O(1) jump table `[Pairs, DefaultLabel]`. */
-type CollectSwitch<Label extends string, Var extends string, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string, Seen = never, Pairs = never> =
-	Extract<ElseIf, [Label, ...unknown[]]> extends [Label, infer Code, infer BlockNext, ...unknown[]]
-		? HeadEqIf<Code, Var> extends [infer NextLabel extends string, infer Lit extends string, infer ArmFwd]
-			? CollectSwitch<
-				NextLabel,
-				Var,
-				Boxes,
-				Consts,
-				ElseIf,
-				StrConsts,
-				Seen | Lit,
-				Lit extends Seen ? Pairs : Pairs | [Lit, Link<FlipChain<ArmFwd>, TailOf<BlockNext, Boxes, Consts, ElseIf, StrConsts>, Boxes, Consts, [StrConsts, 0, ElseIf]>]
-			>
-			: [Pairs, Label]
+type CollectSwitch<Label extends string, Var extends string, Boxes, Consts extends string, ElseIf extends BlockMap, StrConsts extends string, Seen = never, Pairs = never> =
+	HeadEqIf<ElseIf[Label][1], Var> extends [infer NextLabel extends string, infer Lit extends string, infer ArmFwd]
+		? CollectSwitch<
+			NextLabel,
+			Var,
+			Boxes,
+			Consts,
+			ElseIf,
+			StrConsts,
+			Seen | Lit,
+			Lit extends Seen ? Pairs : Pairs | [Lit, Link<FlipChain<ArmFwd>, TailOf<ElseIf[Label][2], Boxes, Consts, ElseIf, StrConsts>, Boxes, Consts, [StrConsts, 0, ElseIf]>]
+		>
 		: [Pairs, Label];
 
 type FlipChain<Code, Acc = []> =
@@ -1230,10 +1230,10 @@ type FlipChain<Code, Acc = []> =
 type SwitchMap<Pairs extends [string, unknown]> = { [key: string]: unknown; } & { [P in Pairs as P[0]]: P[1] };
 
 /** Inlines empty trampoline blocks and tiny loop-tail blocks (`next`, `increment` + `loop`) directly into switch arms. */
-type TailOf<Next, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string> =
+type TailOf<Next, Boxes, Consts extends string, ElseIf extends BlockMap, StrConsts extends string> =
 	Next extends 'return' ? ReturnNothing
 		: Next extends string
-			? Extract<ElseIf, [Next, ...unknown[]]> extends [Next, infer Code, infer Target, ...unknown[]]
+			? ElseIf[Next] extends [unknown, infer Code, infer Target, ...unknown[]]
 				? Code extends [] ? Target extends 'return' ? ReturnNothing : Target
 					: Code extends ['next' | 'next by' | 'loop', unknown, unknown, unknown, unknown, []]
 						? Link<Code, Target extends 'return' ? ReturnNothing : Target, Boxes, Consts, StrConsts extends '' ? 0 : [StrConsts, 0, 0]>
@@ -1244,7 +1244,7 @@ type TailOf<Next, Boxes, Consts extends string, ElseIf extends Fact, StrConsts e
 			: Next;
 
 /** The compiler only works out the ones that are used. */
-type LinkAll<Facts extends Fact, Boxes, Consts extends string, StrConsts extends string, Names, ElseIf extends Fact | 0, BaseExtra extends LinkExtra> = {
+type LinkAll<Facts extends Fact, Boxes, Consts extends string, StrConsts extends string, Names, ElseIf extends BlockMap | 0, BaseExtra extends LinkExtra> = {
 	[Block in Facts as Block[0]]: Link<
 		Block[1],
 		Block[2] extends 'return' ? ReturnNothing : Block[2],
@@ -1317,7 +1317,7 @@ type BoxesOf<Boxed> = [Boxed] extends [never] ? never : AllBoxes<Boxed>;
 type Linked<Blocks, Names, Scope extends string, Tokens, Errors = Extract<Blocks, AnyError>> =
 	[Errors] extends [never]
 		? Names extends '' ? [LinkAll<Blocks & Fact, never, '', '', '', 0, 0>, Scope]
-			: [BoxVarsOf<Names>, SafeStrConsts<Names, Scope>, HasSwitchChain<Tokens> extends true ? Blocks & Fact : 0] extends [infer BoxVars extends string, infer StrConsts extends string, infer ElseIf extends Fact | 0]
+			: [BoxVarsOf<Names>, SafeStrConsts<Names, Scope>, HasSwitchChain<Tokens> extends true ? ByLabel<Blocks & Fact> : 0] extends [infer BoxVars extends string, infer StrConsts extends string, infer ElseIf extends BlockMap | 0]
 				? [LinkAll<Blocks & Fact, BoxesOf<BoxVars | `=${BoxVars}` | ChangingGlobals<Names>>, ConstsOf<Names>, StrConsts, Names, ElseIf, [StrConsts, ElseIf] extends ['', 0] ? 0 : [StrConsts, 0, ElseIf]>, Scope]
 				: never
 		: FirstJumpError<Tokens, Errors>;
@@ -1464,7 +1464,7 @@ type Link<Code, Next, Boxes, Consts extends string, Extra extends LinkExtra> =
 							: Link<Before, ['set', Key, Fast, Next, B, Position], Boxes, Consts, Extra>
 					: never
 				: Operator extends 'if'
-					? Extra extends [infer StrConsts extends string, unknown, infer ElseIf extends Fact]
+					? Extra extends [infer StrConsts extends string, unknown, infer ElseIf extends BlockMap]
 						? LinkSwitch<Key, A, B, Position, Next, Boxes, Consts, ElseIf, StrConsts> extends infer LinkedNext ? Link<Before, LinkedNext, Boxes, Consts, Extra> : never
 						: Optimize<A, Boxes, Consts> extends infer Fast
 							? Fast extends ['and', unknown, unknown]
@@ -1558,7 +1558,7 @@ type LinkDevirt<Key, Fast, Position, Next, Boxes, Consts extends string> =
 				: [Key extends `=${string}` ? 'set' : 'let', Key extends `=${infer V}` ? V : Key extends '' ? '‹%›' : Key, PureExpr, Next, 0, Position]
 		: never;
 
-type LinkSwitch<Key, A, B, Position, Next, Boxes, Consts extends string, ElseIf extends Fact, StrConsts extends string> =
+type LinkSwitch<Key, A, B, Position, Next, Boxes, Consts extends string, ElseIf extends BlockMap, StrConsts extends string> =
 	A extends ['==', infer Var extends `‹${string}›`, infer Lit extends `"${string}`]
 		? Var extends Boxes
 			? Optimize<A, Boxes, Consts> extends infer Fast ? Fast extends ['and', unknown, unknown] ? SplitAnd<Key, Fast, Next, Position> : ['if', Key, Fast, Next, B, Position] : never
